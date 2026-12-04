@@ -4,6 +4,27 @@ Public transport planning that works from how reliable each train *actually* is,
 
 Instead of "arrives 09:58", Commuteer says **"arrives around 10:05; 80% likely between 09:57 and 10:17"**. That range comes from a model trained on 8 weeks of real Irish Rail journeys, and it runs on the phone.
 
+> **Results at a glance** (held-out test: the most recent 14 days, split by date)
+> average arrival error **1.35 min** (timetable 4.02) · pinball loss **0.461** (gradient boosting 0.467) · 80% range covers **77.9%** · trained on **41,847 train-days**, 523,399 stop records.
+> Known weak spot: InterCity trains (4.45 min, 70% coverage). Details in the [model card](reports/model-card.md).
+
+```mermaid
+flowchart LR
+    EB[EventBridge Scheduler] --> L[Lambda collectors]
+    L --> S3[(S3 raw history)]
+    S3 --> F[Feature build<br/>split by date]
+    F --> NN[PyTorch quantile MLP<br/>P10 / P50 / P90]
+    NN --> CQR[Conformal calibration<br/>80% target]
+    CQR --> TS[On-device TypeScript<br/>forward pass in the app]
+    NN -. tracked .-> ML[MLflow]
+```
+
+| Benchmark (test set) | Average error (min) | Pinball loss | 80% range covers |
+|---|---|---|---|
+| Timetable | 4.02 | 1.479 | 71.6% |
+| Gradient boosting (scikit-learn) | 1.35 | 0.467 | 78.2% |
+| **PyTorch quantile network** | **1.35** | **0.461** | 77.9% |
+
 Three parts:
 
 | Part | What it does | Stack |
@@ -41,13 +62,13 @@ AWS Budgets ─► email at 80% of the monthly budget
 - **Cost:** about $1–3 a month.
 - **Deployed with Terraform:** 28 resources in eu-north-1.
 
-**Backfill.** Irish Rail also serves past days' stop-by-stop times, so `commuteer-collect backfill` builds a history immediately instead of waiting months. It uses train codes from the national timetable. 8 weeks covered **41,206 train runs** with no failed requests.
+**Backfill.** Irish Rail also serves past days' stop-by-stop times, so `commuteer-collect backfill` builds a history immediately instead of waiting months. It uses train codes from the national timetable. For 8 weeks it requested 45,642 runs and stored **41,206 new runs** (878 were already collected live, 4,436 were not running) with **0 failed requests**. After joining with the timetable, the training dataset holds **41,847 train-days**.
 
 ## 2. Delay models
 
 **Task:** a train has just left a stop. Predict the range of its arrival delay (10th, 50th and 90th percentile) at each of the next 12 stops.
 
-**Data:** 56 days (2 Sep – 27 Oct 2026), 41,847 train runs and 523,399 stop records. That gives 2.0M training examples, 0.43M for calibration and 0.74M for testing. **The split is by date:** models train on older weeks and are tested on the most recent 14 days, so the test data comes strictly after the training data, as it would in real use.
+**Data:** 56 days (2 Sep – 27 Oct 2026), 41,847 train-days and 523,399 stop records. That gives 2.0M training examples, 0.43M for calibration and 0.74M for testing. **The split is by date:** models train on older weeks and are tested on the most recent 14 days, so the test data comes strictly after the training data, as it would in real use.
 
 **Features:** current delay and whether it's growing or shrinking, scheduled minutes remaining, stops in between, time of day (cyclical), weekday, the two stations, the route and the service type.
 
@@ -73,7 +94,7 @@ AWS Budgets ─► email at 80% of the monthly budget
 - **Coverage slightly under target (77.9%).** Conformal guarantees assume the test weeks behave like the calibration week, and delays drift over time. Recalibrating weekly on the live collector's data would fix this.
 - **Accuracy drops with distance.** Error grows from 0.57 min one stop ahead to 2.01 min twelve stops ahead.
 
-Full breakdown: [`reports/delay_model_results.md`](reports/delay_model_results.md).
+Full breakdown: [`reports/delay_model_results.md`](reports/delay_model_results.md). Model card (intended use, data, limitations): [`reports/model-card.md`](reports/model-card.md).
 
 ## 3. Android app
 
@@ -87,7 +108,7 @@ Pick your commute (for example Athlone → Dublin Heuston). Each train shows **d
 - **No server:** the app calls Irish Rail directly through Android's native networking (Capacitor HTTP).
 - **On-device model:** the trained PyTorch network is exported to JSON (450 KB) and its forward pass is reimplemented in TypeScript. A test checks it reproduces PyTorch's outputs on 25 held-out cases.
 - **Reliable:** requests time out and retry; the last results stay on screen with a warning when there's no signal; the station list is cached; it refreshes every minute while open.
-- **Tested:** 12 tests (Vitest) cover parsing, the midnight crossover, the model's match with PyTorch, and journey logic. It has also been run on an Android emulator, both online and offline.
+- **Tested:** Vitest tests cover parsing, the midnight crossover, the model's match with PyTorch, and journey logic. It has also been run on an Android emulator, both online and offline.
 
 ### Buses, shuttles and commutes
 
@@ -114,7 +135,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Node.js.
 ```sh
 # Collector + models (Python)
 uv sync --extra ml
-uv run pytest                                    # 44 tests (AWS mocked with moto)
+uv run pytest                                    # 49 tests (AWS mocked with moto)
 uv run ruff check . && uv run mypy src tests     # lint + strict types
 
 uv run commuteer-collect poll --loop             # collect live feeds into ./data
@@ -128,7 +149,7 @@ uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
 # Android app
 cd app
 npm install
-npm test                                         # 22 tests
+npm test                                         # 98 tests (Vitest)
 npm run dev                                      # browser preview at localhost:5173
 npm run build:android                            # signed APK + SHA256SUMS.txt (needs JDK 21, Android SDK)
 ```
