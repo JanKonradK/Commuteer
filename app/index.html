@@ -1,13 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background:#0B0B10">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#0B0B10" />
     <title>Commuteer</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // Native shell (capacitor.config.ts appendUserAgent): the Android system splash has
+      // already shown the mark, so the pre-JS screen stays plain obsidian.
+      if (/\bCommuteerApp\b/.test(navigator.userAgent)) document.documentElement.setAttribute("data-native", "");
+    </script>
+    <style>
+      body { margin: 0; background: #0B0B10; }
+      .cm-boot { position: fixed; inset: 0; display: grid; place-items: center; }
+      .cm-boot svg { width: 96px; height: 96px; }
+      .cm-boot .cm-pulse { transform-origin: 74px 54px; animation: cm-pulse 1.8s ease-out infinite; }
+      @keyframes cm-pulse {
+        from { transform: scale(1); opacity: .55; }
+        to { transform: scale(1.6923); opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) { .cm-boot .cm-pulse { display: none; } }
+      html[data-native] .cm-boot { display: none; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Pre-JS mark (web only); React replaces it on mount. -->
+      <div class="cm-boot" aria-hidden="true">
+        <svg viewBox="0 0 108 108">
+          <defs>
+            <linearGradient id="cm-boot-loop" gradientUnits="userSpaceOnUse" x1="0" y1="28.5" x2="0" y2="79.5">
+              <stop offset="0" stop-color="#38D6F5" />
+              <stop offset="1" stop-color="#8FA2FF" />
+            </linearGradient>
+          </defs>
+          <path d="M69.09 40.50 A21 21 0 1 0 69.09 67.50" stroke="url(#cm-boot-loop)" stroke-width="9" stroke-linecap="round" fill="none" />
+          <circle class="cm-pulse" cx="74" cy="54" r="6.5" fill="none" stroke="#C77DFF" stroke-width="2" />
+          <circle cx="74" cy="54" r="6.5" fill="#C77DFF" />
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
