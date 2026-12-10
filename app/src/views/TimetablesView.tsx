@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../icons";
 import type { Shuttle } from "../lib/shuttles";
 import { load, save } from "../lib/storage";
 import { BusView } from "./BusView";
+import type { MapLaunchIntent } from "./MapView";
 import { ShuttleView } from "./ShuttleView";
 import { TrainView } from "./TrainView";
 
@@ -14,7 +15,11 @@ export const MODES = [
 ] as const satisfies readonly { id: string; icon: IconName; label: string }[];
 export type Mode = (typeof MODES)[number]["id"];
 
-export function TimetablesView(props: { shuttles: Shuttle[]; onOpenSettings: () => void }) {
+export function TimetablesView(props: {
+  shuttles: Shuttle[];
+  onOpenSettings: () => void;
+  onOpenMap?: (intent: MapLaunchIntent) => void;
+}) {
   const [mode, setMode] = useState<Mode>(() => {
     const m = load<string>("timetableMode", "train");
     return MODES.find((x) => x.id === m)?.id ?? "train";
@@ -35,7 +40,7 @@ export function TimetablesView(props: { shuttles: Shuttle[]; onOpenSettings: () 
         ))}
       </div>
       {mode === "train" && <TrainView />}
-      {mode === "bus" && <BusView />}
+      {mode === "bus" && <BusView onOpenMap={props.onOpenMap} />}
       {mode === "shuttle" && <ShuttleView shuttles={props.shuttles} onOpenSettings={props.onOpenSettings} />}
     </section>
   );

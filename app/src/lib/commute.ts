@@ -2,10 +2,12 @@
 // For each first-leg departure, find the first second-leg departure you can still
 // make after walking, using live bus delays where known.
 
-import { type BusDeparture, type BusPack, busDepartures, groupStops, withLiveDelays } from "./buses";
+import { type BusDeparture, type BusPack, busDepartures, groupStops, type StopGroup, withLiveDelays } from "./buses";
 import { type BusBands, chanceCatch, type DelayDist, delayDist, range80 } from "./busOdds";
+import type { Place } from "./places";
+import { estimateRealWorldBus, tripStopSchedule } from "./realWorld";
 import { load, save } from "./storage";
-import { type Shuttle, shuttleTrips } from "./shuttles";
+import { type Shuttle, shuttleStopCoords, shuttleTrips } from "./shuttles";
 
 export type Leg =
   | { kind: "bus"; from: string; to: string } // stop group keys
@@ -66,13 +68,31 @@ export interface CommutePlan {
   fetchedAt: number;
 }
 
-function fromBus(d: BusDeparture): LegTrip {
-  const live = d.departDelayS !== null || d.arriveDelayS !== null;
+function fromBus(d: BusDeparture, pack?: BusPack, now?: Date, nowS?: number): LegTrip {
+  const feedLive = d.departDelayS !== null || d.arriveDelayS !== null;
+  // When TFI's TripUpdate delay is missing but the bus has a fresh GPS fix,
+  // derive real-world delay directly from GPS progress instead of falling back to timetable.
+  let gpsFallbackDelayS: number | null = null;
+  if (!feedLive && d.vehicle && pack && now && nowS !== undefined) {
+    const est = estimateRealWorldBus({
+      tripId: d.tripId,
+      route: d.route,
+      stops: tripStopSchedule(pack, d.tripId),
+      vehicle: d.vehicle,
+      tfiDelayS: null,
+      leadMin: Math.max(0, (d.arriveS - nowS) / 60),
+      nowMs: now.getTime(),
+      nowS,
+      serviceDate: d.serviceDate,
+    });
+    if (est.source === "gps") gpsFallbackDelayS = est.delayS;
+  }
+  const live = feedLive || gpsFallbackDelayS !== null;
   return {
     kind: "bus",
     label: d.route,
-    departS: d.departS + (d.departDelayS ?? 0),
-    arriveS: d.arriveS + (d.arriveDelayS ?? d.departDelayS ?? 0),
+    departS: d.departS + (d.departDelayS ?? gpsFallbackDelayS ?? 0),
+    arriveS: d.arriveS + (d.arriveDelayS ?? d.departDelayS ?? gpsFallbackDelayS ?? 0),
     scheduledDepartS: d.departS,
     scheduledArriveS: d.arriveS,
     live,
@@ -107,7 +127,7 @@ function legTrips(
   const from = groups.find((g) => g.key === leg.from);
   const to = groups.find((g) => g.key === leg.to);
   if (!from || !to) return [];
-  return busDepartures(pack, from, to, now, horizonMin, 120).map(fromBus);
+  return busDepartures(pack, from, to, now, horizonMin, 120).map((d) => fromBus(d));
 }
 
 /** Trips are kept this long after departure so a bus you are on stays in the app. */
@@ -147,12 +167,13 @@ export async function planCommute(
   const buses = legs.flat().flatMap((t) => t.busInfo ? [t.busInfo] : []);
   let updated = buses;
   try {
-    updated = await withLiveDelays(buses);
+    updated = await withLiveDelays(buses, 8000, { pack });
+    if (updated.some((d) => d.feedStale)) warnings.push("Live times delayed. Routes use the timetable for now.");
   } catch {
     warnings.push("Live bus times unavailable. Routes use the timetable. Refresh before you leave.");
   }
   let i = 0;
-  const [allFirsts, allSeconds] = legs.map((trips) => trips.map((t) => t.busInfo ? fromBus(updated[i++]) : t)
+  const [allFirsts, allSeconds] = legs.map((trips) => trips.map((t) => t.busInfo ? fromBus(updated[i++], pack, now, nowS) : t)
     .map((t) => withRanges(t, bands, nowS)).filter((t) => !t.canceled && !t.busInfo?.skipped));
   const [firsts, seconds] = [allFirsts, allSeconds].map((trips, legIndex) => trips
     .filter((t) => (t.departS >= nowS
@@ -213,7 +234,12 @@ const busDist = (t: LegTrip, end: "departure" | "arrival", bands: BusBands, nowS
   const d = t.busInfo;
   const schedS = end === "departure" ? d.departS : d.arriveS;
   const update = end === "departure" ? d.departureUpdate : d.arrivalUpdate;
-  return delayDist(bands, { route: d.route, leadMin: Math.max(0, (schedS - nowS) / 60), liveDelayMin: update ? update.delayS / 60 : null });
+  return delayDist(bands, {
+    route: d.route,
+    leadMin: Math.max(0, (schedS - nowS) / 60),
+    liveDelayMin: update ? update.delayS / 60 : null,
+    scheduledAt: Date.now() + (schedS - nowS) * 1000, // period-stratified bands (#083)
+  });
 };
 
 /** 80% windows for when the bus reaches each stop, from measured error of TFI estimates. */
@@ -241,6 +267,90 @@ export async function connections(commute: Commute, pack: BusPack, shuttles: Shu
 export function reverse(c: Commute): Commute {
   const flip = (l: Leg): Leg => ({ ...l, from: l.to, to: l.from });
   return { walkMin: c.walkMin, legs: [flip(c.legs[1]), flip(c.legs[0])] };
+}
+
+export interface CommutePlanQuery {
+  from: Place;
+  to: Place;
+  pinnedLegs: [Leg, Leg];
+  walkMin: number;
+  shuttles: Shuttle[];
+}
+
+function resolveLegEndpoint(
+  leg: Leg,
+  end: "from" | "to",
+  pack: BusPack,
+  groups: StopGroup[],
+  shuttles: Shuttle[],
+): Place | null {
+  if (leg.kind === "bus") {
+    const target = leg[end];
+    const g = groups.find((x) => x.key === target || x.stops.some((idx) => pack.stops[idx]?.[0] === target));
+    if (!g) return null;
+    const s = pack.stops[g.stops[0]];
+    return {
+      id: `stop:${g.key}`,
+      name: g.name,
+      subtitle: "Bus stop",
+      kind: "stop",
+      lat: s[2],
+      lon: s[3],
+      stopGroupKey: g.key,
+    };
+  }
+  const sh = shuttles.find((x) => x.id === leg.id);
+  const stopName = leg[end];
+  if (sh) {
+    const coord = shuttleStopCoords(sh).get(stopName);
+    if (coord) {
+      return {
+        id: `shuttle:${sh.id}:${stopName}`,
+        name: stopName,
+        subtitle: sh.name,
+        kind: "poi",
+        lat: coord.lat,
+        lon: coord.lon,
+      };
+    }
+  }
+  const byName = groups.find((g) => g.name.toLowerCase() === stopName.toLowerCase());
+  if (byName) {
+    const s = pack.stops[byName.stops[0]];
+    return {
+      id: `stop:${byName.key}`,
+      name: byName.name,
+      subtitle: "Bus stop",
+      kind: "stop",
+      lat: s[2],
+      lon: s[3],
+      stopGroupKey: byName.key,
+    };
+  }
+  return null;
+}
+
+/**
+ * Adapter (#218): turns a saved 2-leg Commute into a planner query (`from`, `to`,
+ * `pinnedLegs`) so CommuteView can fetch multi-modal alternatives when the pinned
+ * connection fails. Returns null if either endpoint lacks coordinates.
+ */
+export function commuteToPlanQuery(
+  commute: Commute,
+  pack: BusPack,
+  shuttles: Shuttle[] = [],
+): CommutePlanQuery | null {
+  const groups = groupStops(pack);
+  const from = resolveLegEndpoint(commute.legs[0], "from", pack, groups, shuttles);
+  const to = resolveLegEndpoint(commute.legs[1], "to", pack, groups, shuttles);
+  if (!from || !to) return null;
+  return {
+    from,
+    to,
+    pinnedLegs: commute.legs,
+    walkMin: commute.walkMin,
+    shuttles,
+  };
 }
 
 const DEFAULT: Commute = {

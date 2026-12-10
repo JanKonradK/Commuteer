@@ -141,6 +141,120 @@ const PATHS = {
       <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
     </>
   ),
+  map: (
+    <>
+      <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+      <line x1="9" y1="3" x2="9" y2="18" />
+      <line x1="15" y1="6" x2="15" y2="21" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </>
+  ),
+  navigate: <polygon points="3 11 22 2 13 21 11 13 3 11" />,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+      <line x1="12" y1="9" x2="12" y2="13" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </>
+  ),
+  radar: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="4.5" />
+      <circle cx="12" cy="12" r="1" />
+    </>
+  ),
+  star: (
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+  ),
+  home: (
+    <>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+      <path d="M9 21v-6h6v6" />
+    </>
+  ),
+  work: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <path d="M3 12h18" />
+    </>
+  ),
+  school: (
+    <>
+      <path d="M2 10 12 5l10 5-10 5-10-5Z" />
+      <path d="M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5" />
+      <path d="M22 10v6" />
+    </>
+  ),
+  layers: (
+    <>
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 12 12 17 22 12" />
+      <polyline points="2 17 12 22 22 17" />
+    </>
+  ),
+  legend: (
+    <>
+      <circle cx="5" cy="7" r="1.5" />
+      <path d="M10 7h10" />
+      <circle cx="5" cy="12" r="1.5" />
+      <path d="M10 12h10" />
+      <circle cx="5" cy="17" r="1.5" />
+      <path d="M10 17h10" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  "chevron-up": <path d="m18 15-6-6-6 6" />,
+  vibrate: (
+    <>
+      <rect x="8" y="4" width="8" height="16" rx="2" />
+      <path d="M4 8v8" />
+      <path d="M2 10v4" />
+      <path d="M20 8v8" />
+      <path d="M22 10v4" />
+    </>
+  ),
+  "rail-front": (
+    <>
+      <rect x="5" y="4" width="14" height="13" rx="3" />
+      <path d="M5 11h14" />
+      <path d="M9 14h.01M15 14h.01" />
+      <path d="m8 17-2 4M16 17l2 4M7 20h10" />
+    </>
+  ),
+  "ghost-bus": (
+    <>
+      <path d="M5 17V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9" strokeDasharray="3 2" />
+      <path d="M5 12h14" />
+      <circle cx="8" cy="17" r="1.5" />
+      <circle cx="16" cy="17" r="1.5" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -154,7 +268,7 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden

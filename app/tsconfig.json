@@ -14,5 +14,6 @@
     "skipLibCheck": true,
     "types": ["vitest/globals", "vite/client"]
   },
-  "include": ["src", "tests", "vite.config.ts", "capacitor.config.ts"]
+  "include": ["src", "tests", "vite.config.ts", "capacitor.config.ts"],
+  "exclude": ["tests/visual"]
 }

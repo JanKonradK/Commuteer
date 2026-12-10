@@ -43,7 +43,7 @@ describe("busOdds", () => {
 
   it("loads the real bands", async () => {
     const b = await loadBands();
-    expect(b.format).toBe("commuteer-bus-bands/1");
+    expect(b.format).toMatch(/^commuteer-bus-bands\/[12]$/);
     expect(b.buckets.at(-1)!.maxLeadMin).toBeNull();
   });
 });

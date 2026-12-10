@@ -2,6 +2,7 @@
 // stop it is heading for, and how many stops before yours.
 
 import type { BusPack, BusVehicle } from "./buses";
+import { memoTrip, tripStopSchedule } from "./packIndex";
 
 export interface TripStop { name: string; seq: number; lat: number; lon: number }
 
@@ -12,23 +13,16 @@ export interface BusWhere {
   stopsTo: number;
   ageS: number; // how old the GPS fix is
   offRoute: boolean; // the fix is far from every part of the route
+  segment: number; // segment index the fix projected onto (feed back as `prevSegment`)
 }
 
 const AT_STOP_M = 60;
 const OFF_ROUTE_M = 1500;
 
-const tripCache = new Map<string, TripStop[]>();
-/** The stops of a trip, in order, with their positions. */
+/** The stops of a trip, in order, with their positions. Cached per pack. */
 export function tripStops(pack: BusPack, tripId: string): TripStop[] {
-  const hit = tripCache.get(tripId);
-  if (hit) return hit;
-  const trip = pack.trips.find((t) => t[0] === tripId);
-  const stops = trip ? trip[4].map(([i, seq]) => {
-    const s = pack.stops[i];
-    return { name: s[1], seq, lat: s[2], lon: s[3] };
-  }) : [];
-  tripCache.set(tripId, stops);
-  return stops;
+  return memoTrip(pack, "whereStops", tripId, () =>
+    tripStopSchedule(pack, tripId).map(({ name, seq, lat, lon }) => ({ name, seq, lat, lon })));
 }
 
 /** Local flat projection in metres (fine for a few tens of km). */
@@ -37,14 +31,43 @@ function xy(lat0: number, p: { lat: number; lon: number }): [number, number] {
   return [(p.lon) * k * Math.cos(lat0 * Math.PI / 180), p.lat * k];
 }
 
-/** Where the bus is relative to the stop with sequence `targetSeq`. */
-export function whereBus(stops: TripStop[], v: BusVehicle, targetSeq: number, now: number): BusWhere | null {
+/** Stops either side of the feed's current stop that a fix may project onto (#024/#025). */
+export const SEQ_WINDOW_STOPS = 3;
+
+/**
+ * Candidate segment range [lo, hi] (inclusive segment indices) around the stop with
+ * sequence `seq`, so a loop route that passes the same road twice can't project a fix
+ * onto the wrong lap. Null when `seq` is unknown or not on this trip (search everything).
+ */
+export function segmentWindow(stops: { seq: number }[], seq: number | null | undefined): [number, number] | null {
+  if (seq === null || seq === undefined || stops.length < 2) return null;
+  const k = stops.findIndex((s) => s.seq === seq);
+  if (k < 0) return null;
+  // Segment i joins stops i and i+1: the bus heading to stop k is on segment k-1.
+  return [Math.max(0, k - 1 - SEQ_WINDOW_STOPS), Math.min(stops.length - 2, k + SEQ_WINDOW_STOPS - 1)];
+}
+
+/** Where the bus is relative to the stop with sequence `targetSeq`.
+ * `prevSegment` (the segment of the previous fix) keeps loop projections monotonic. */
+export function whereBus(
+  stops: TripStop[],
+  v: BusVehicle,
+  targetSeq: number,
+  now: number,
+  prevSegment?: number | null,
+): BusWhere | null {
   if (stops.length < 2) return null;
   const lat0 = v.lat;
   const [px, py] = xy(lat0, v);
+  const win =
+    segmentWindow(stops, v.seq) ??
+    (prevSegment !== null && prevSegment !== undefined && prevSegment >= 0
+      ? ([Math.max(0, prevSegment - 1), Math.min(stops.length - 2, prevSegment + 2 * SEQ_WINDOW_STOPS)] as [number, number])
+      : null);
+  const [lo, hi] = win ?? [0, stops.length - 2];
   // Closest segment between consecutive stops; ties go to the earlier one.
-  let best = { i: 0, d: Infinity, f: 0 };
-  for (let i = 0; i < stops.length - 1; i++) {
+  let best = { i: lo, d: Infinity, f: 0 };
+  for (let i = lo; i <= hi; i++) {
     const [ax, ay] = xy(lat0, stops[i]);
     const [bx, by] = xy(lat0, stops[i + 1]);
     const dx = bx - ax, dy = by - ay;
@@ -56,9 +79,11 @@ export function whereBus(stops: TripStop[], v: BusVehicle, targetSeq: number, no
   const dist = (s: TripStop) => { const [x, y] = xy(lat0, s); return Math.hypot(px - x, py - y); };
   const a = stops[best.i], b = stops[best.i + 1];
   const atStop = dist(a) <= AT_STOP_M ? a : dist(b) <= AT_STOP_M ? b : null;
-  const atIdx = atStop ? stops.indexOf(atStop) : -1;
+  // Index by position in the window, not `indexOf`: a loop calls its terminus twice.
+  const atIdx = atStop ? (atStop === a ? best.i : best.i + 1) : -1;
   const nextIdx = atStop ? atIdx + 1 : best.i + 1;
   const targetIdx = stops.findIndex((s) => s.seq === targetSeq);
+  // (seq is unique per trip, so a loop's two terminus calls are told apart.)
   // Stops until the target, counting the target: 0 = at it, 1 = it is the next stop.
   const lastIdx = atStop ? atIdx : best.i;
   const stopsTo = targetIdx < 0 ? 0 : targetIdx - lastIdx;
@@ -68,6 +93,7 @@ export function whereBus(stops: TripStop[], v: BusVehicle, targetSeq: number, no
     stopsTo,
     ageS: Math.max(0, Math.round((now - v.t) / 1000)),
     offRoute: best.d > OFF_ROUTE_M,
+    segment: best.i,
   };
 }
 

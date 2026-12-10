@@ -2,21 +2,15 @@
 // wait at the change is lit and hours with a bus carry a bus icon, and a small chip per trip.
 
 import { Icon, type IconName } from "./icons";
-import { misery, type ScoredHour, stayLonger, weatherAt, type WeatherHour } from "./lib/weather";
+import { misery, type ScoredHour, stayLonger, weatherAt, type WeatherHour, weatherIconName } from "./lib/weather";
 
 const HOUR_MS = 3_600_000;
 const pad = (n: number) => String(n).padStart(2, "0");
 const hh = (ms: number) => `${pad(new Date(ms).getHours())}:00`;
 
-/** WMO weather code to a line icon. */
+/** WMO weather code to a line icon (#258). */
 export function weatherIcon(h: WeatherHour): IconName {
-  const c = h.code;
-  if (c >= 95) return "storm";
-  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "snow";
-  if (c >= 51) return "rain";
-  if (c >= 45) return "fog";
-  if (c >= 2) return "cloud";
-  return h.isDay ? "sun" : "moon";
+  return weatherIconName(h);
 }
 
 const rainText = (h: WeatherHour) => `${Math.round(h.rainChance)}% rain`;
@@ -70,13 +64,17 @@ export function WeatherStrip({ hours, now, trips = [] }: { hours: WeatherHour[];
   );
 }
 
-/** "☁ 2°": the sky and how cold it feels while you wait at the change, in the misery tone. */
+/** Weather chip (#284): icon + temperature + rain % only, with tone border. */
 export function WeatherChip({ hour }: { hour: WeatherHour }) {
   const m = misery(hour);
   return (
-    <span className={`chip ${m.tone}`} title={`At the change: ${m.label.toLowerCase()}, feels ${Math.round(hour.feelsC)}°, ${rainText(hour)}`}>
-      <Icon name={weatherIcon(hour)} size={16} />
-      {Math.round(hour.feelsC)}°
+    <span
+      className={`chip wx-chip ${m.tone}`}
+      title={`At the change: ${m.label.toLowerCase()}, ${Math.round(hour.tempC)}°, ${rainText(hour)}`}
+    >
+      <Icon name={weatherIcon(hour)} size={15} />
+      <span className="numeral">{Math.round(hour.tempC)}°</span>
+      <span className="numeral">{Math.round(hour.rainChance)}%</span>
     </span>
   );
 }

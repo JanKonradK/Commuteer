@@ -15,6 +15,19 @@ export interface ModelJson {
   embeddings: number[][][];
   layers: { weight: number[][]; bias: number[] }[];
   head: { weight: number[][]; bias: number[] };
+  /** Provenance (#098), written by `commuteer-train`; absent in older exports. */
+  trained_at?: string;
+  train_rows?: number;
+  mae_min?: number;
+}
+
+export const MODEL_FORMAT_PREFIX = "commuteer-quantile-net/";
+
+export interface ModelProvenance {
+  format: string;
+  trainedAt: string | null;
+  trainRows: number | null;
+  maeMin: number | null;
 }
 
 export type Quantiles = [number, number, number]; // 10th, 50th, 90th percentile
@@ -44,9 +57,27 @@ function linear(input: number[], weight: number[][], bias: number[]): number[] {
 
 export class DelayModel {
   constructor(readonly json: ModelJson) {
-    if (!json.format.startsWith("commuteer-quantile-net/")) {
+    if (!json.format.startsWith(MODEL_FORMAT_PREFIX)) {
       throw new Error(`Unsupported model format: ${json.format}`);
     }
+  }
+
+  /** Conformal margin used at inference: never negative (#097; a calibration of -0.0008 means 0). */
+  get margin(): number {
+    const m = this.json.conformal_margin_min;
+    return Number.isFinite(m) ? Math.max(0, m) : 0;
+  }
+
+  /** Where the weights came from, for the About screen (#098/#274). */
+  get provenance(): ModelProvenance {
+    const j = this.json;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return {
+      format: j.format,
+      trainedAt: typeof j.trained_at === "string" ? j.trained_at : null,
+      trainRows: num(j.train_rows),
+      maeMin: num(j.mae_min),
+    };
   }
 
   /** Predicted change in delay (minutes) between the current stop and the target stop. */
@@ -74,9 +105,25 @@ export class DelayModel {
     numeric: Record<string, number>,
   ): Quantiles {
     const [lo, mid, hi] = this.predictChange(categorical, numeric);
-    const margin = this.json.conformal_margin_min;
+    const margin = this.margin;
     return [currentDelayMin + lo - margin, currentDelayMin + mid, currentDelayMin + hi + margin];
   }
+}
+
+let modelPromise: Promise<DelayModel> | undefined;
+
+/**
+ * The rail delay model, loaded on first use (#042): the ~450 KB weights are a separate
+ * chunk, so the map and timetables start without parsing them.
+ */
+export function loadModel(): Promise<DelayModel> {
+  modelPromise ??= import("../model/delay-model.json")
+    .then((m) => new DelayModel(m.default as unknown as ModelJson))
+    .catch((e) => {
+      modelPromise = undefined;
+      throw e;
+    });
+  return modelPromise;
 }
 
 /**
@@ -89,15 +136,14 @@ export function chanceWithin(q: Quantiles, limitMin: number): number {
   const ps = [0.1, 0.5, 0.9];
   let p: number;
   if (limitMin <= xs[0]) {
-    const slope = xs[1] > xs[0] ? 0.4 / (xs[1] - xs[0]) : Infinity;
-    p = 0.1 - (xs[0] - limitMin) * slope;
+    // A zero-width 10-50 segment is a step: never compute 0 x Infinity.
+    p = xs[1] > xs[0] ? 0.1 - (xs[0] - limitMin) * (0.4 / (xs[1] - xs[0])) : limitMin < xs[0] ? 0.05 : 0.5;
   } else if (limitMin >= xs[2]) {
-    const slope = xs[2] > xs[1] ? 0.4 / (xs[2] - xs[1]) : Infinity;
-    p = 0.9 + (limitMin - xs[2]) * slope;
+    p = xs[2] > xs[1] ? 0.9 + (limitMin - xs[2]) * (0.4 / (xs[2] - xs[1])) : limitMin > xs[2] ? 0.95 : 0.9;
   } else {
     const i = limitMin <= xs[1] ? 0 : 1;
     const span = xs[i + 1] - xs[i];
     p = span > 0 ? ps[i] + ((limitMin - xs[i]) / span) * 0.4 : ps[i + 1];
   }
-  return Math.min(0.95, Math.max(0.05, p));
+  return Number.isFinite(p) ? Math.min(0.95, Math.max(0.05, p)) : 0.5;
 }

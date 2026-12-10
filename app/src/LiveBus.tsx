@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BusDeparture, BusPack } from "./lib/buses";
+import { getFlag } from "./lib/flags";
+import { busUncertaintyRadiusM } from "./lib/realWorld";
+import { createBaseLayer } from "./map/tiles";
 import { tripStops, whereBus, whereText } from "./lib/whereBus";
 import { Icon } from "./icons";
 import { useNow } from "./ui";
@@ -30,14 +33,33 @@ export function LiveLine({ pack, d, target, label }: { pack: BusPack; d: BusDepa
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-/** The trip on a map: the route, your stops, and the bus. Leaflet is loaded on first use. */
-export function BusMap({ pack, d, target }: { pack: BusPack; d: BusDeparture; target: "board" | "alight" }) {
+/** The trip on a map: the route, your stops, the bus, and its real-world uncertainty radius. */
+export function BusMap({
+  pack,
+  d,
+  target,
+  onOpenCoPilot,
+}: {
+  pack: BusPack;
+  d: BusDeparture;
+  target: "board" | "alight";
+  onOpenCoPilot?: () => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<import("leaflet").Map | null>(null);
   const bus = useRef<import("leaflet").Marker | null>(null);
+  const halo = useRef<import("leaflet").Circle | null>(null);
   const [full, setFull] = useState(false);
   const [failed, setFailed] = useState(false);
   const v = d.vehicle;
+  const radiusM = v
+    ? busUncertaintyRadiusM({
+        route: d.route,
+        hasGps: true,
+        gpsAgeS: Math.max(0, Math.round((Date.now() - v.t) / 1000)),
+        status: v.status,
+      })
+    : 0;
 
   // Build the map once per trip.
   useEffect(() => {
@@ -52,10 +74,8 @@ export function BusMap({ pack, d, target }: { pack: BusPack; d: BusDeparture; ta
           scrollWheelZoom: false, doubleClickZoom: true, boxZoom: false, keyboard: false,
         });
         m.attributionControl.setPrefix(false);
-        // Standard OpenStreetMap tiles (no key), darkened in CSS to match the app.
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 19, attribution: "© OpenStreetMap contributors",
-        }).addTo(m);
+        // CARTO dark tiles behind flag `cartoTiles`, else OSM inverted in CSS (`.tiles-invert`, #118).
+        createBaseLayer(L, m, { carto: getFlag("cartoTiles") });
         const pts = stops.map((s) => L.latLng(s.lat, s.lon));
         const yours = stops.map((s, i) => (s.seq >= d.fromSeq && s.seq <= d.toSeq ? i : -1)).filter((i) => i >= 0);
         L.polyline(pts, { color: css("--muted"), weight: 3, opacity: 0.6 }).addTo(m);
@@ -72,6 +92,15 @@ export function BusMap({ pack, d, target }: { pack: BusPack; d: BusDeparture; ta
         if (focus.length === 2) m.fitBounds(L.latLngBounds(focus), { padding: [36, 36], maxZoom: 15 });
         else if (pts.length) m.fitBounds(L.latLngBounds(pts), { padding: [24, 24] });
         map.current = m;
+        halo.current = v ? L.circle([v.lat, v.lon], {
+          radius: radiusM || 120,
+          color: css("--accent"),
+          weight: 1.5,
+          opacity: 0.55,
+          fillColor: css("--accent"),
+          fillOpacity: 0.12,
+          interactive: false,
+        }).addTo(m) : null;
         bus.current = v ? L.marker([v.lat, v.lon], {
           icon: L.divIcon({ className: "bus-marker", html: "<span></span>", iconSize: [18, 18] }),
           zIndexOffset: 1000, keyboard: false,
@@ -80,14 +109,18 @@ export function BusMap({ pack, d, target }: { pack: BusPack; d: BusDeparture; ta
         if (!cancelled) setFailed(true);
       }
     })();
-    return () => { cancelled = true; map.current?.remove(); map.current = null; bus.current = null; };
+    return () => { cancelled = true; map.current?.remove(); map.current = null; bus.current = null; halo.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pack, d.tripId]);
 
-  // Move the bus as new positions arrive.
+  // Move the bus and update its uncertainty circle as new positions arrive.
   useEffect(() => {
     if (v && bus.current) bus.current.setLatLng([v.lat, v.lon]);
-  }, [v?.lat, v?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (v && halo.current) {
+      halo.current.setLatLng([v.lat, v.lon]);
+      halo.current.setRadius(radiusM || 120);
+    }
+  }, [v?.lat, v?.lon, radiusM]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Full screen: allow panning, and let Leaflet re-measure.
   useEffect(() => {
@@ -109,8 +142,13 @@ export function BusMap({ pack, d, target }: { pack: BusPack; d: BusDeparture; ta
         <Icon name={full ? "close" : "expand"} size={18} />
       </button>
       {v && bus.current && <button className="map-recenter" onClick={() => map.current?.setView([v.lat, v.lon], Math.max(map.current.getZoom(), 14))}>
-        Find bus
+        Find bus (±{Math.round((radiusM || 120) / 10) * 10}m)
       </button>}
+      {onOpenCoPilot && (
+        <button className="map-copilot-btn" onClick={onOpenCoPilot}>
+          Live stops & links
+        </button>
+      )}
     </div>
   );
 }

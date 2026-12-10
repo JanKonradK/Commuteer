@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JourneyControls, LOCATION_FOLLOWING_MS, LOCATION_IDLE_MS } from "../src/JourneyControls";
 import { localDay, locate, routeKey } from "../src/lib/journey";
+import { activeSubscriberCount, currentProfile, type GeoBackend, locationSettled, resetLocationForTests } from "../src/lib/location";
 import type { Commute } from "../src/lib/commute";
 import type { BusPack } from "../src/lib/buses";
 
@@ -11,7 +12,16 @@ const pack: BusPack = { format: "1", start: "2026-10-29", days: 1, services: [],
   stops: [["B", "Town", 53.5652, -7.7662], ["A", "Station", 53.4, -7.9]] };
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => {
+const watches: { opts: unknown; cleared: boolean }[] = [];
+const backend: GeoBackend = {
+  watch: (opts) => { watches.push({ opts, cleared: false }); return watches.length - 1; },
+  clear: (id) => { watches[Number(id)].cleared = true; },
+  once: () => Promise.reject(new Error("no fix")),
+};
+const activeWatches = () => watches.filter((w) => !w.cleared).length;
+beforeEach(async () => {
+  watches.length = 0;
+  await resetLocationForTests(backend);
   vi.useFakeTimers(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -34,38 +44,46 @@ it("gets the phone location on opening without a location picker or confirmation
   expect(host.textContent).not.toContain("Confirm your stop");
 });
 
-it("checks rarely while browsing and stops polling on unmount", async () => {
+it("#153 browsing uses the shared idle watch and stops it on unmount", async () => {
   vi.mocked(locate).mockResolvedValue({ latitude: 53.5652, longitude: -7.7662, accuracy: 20, timestamp: Date.now() });
   await mount();
-  await act(async () => vi.advanceTimersByTimeAsync(LOCATION_FOLLOWING_MS));
-  expect(locate).toHaveBeenCalledTimes(1);
-  await act(async () => vi.advanceTimersByTimeAsync(LOCATION_IDLE_MS - LOCATION_FOLLOWING_MS));
-  expect(locate).toHaveBeenCalledTimes(2);
+  await act(async () => locationSettled());
+  expect(currentProfile()).toBe("idle");
+  expect(activeWatches()).toBe(1);
+  await act(async () => vi.advanceTimersByTimeAsync(LOCATION_IDLE_MS * 2));
+  expect(locate).toHaveBeenCalledTimes(1); // no polling of its own
   await act(async () => root.unmount());
-  await vi.advanceTimersByTimeAsync(LOCATION_IDLE_MS * 2);
-  expect(locate).toHaveBeenCalledTimes(2);
+  await locationSettled();
+  expect(activeSubscriberCount()).toBe(0);
+  expect(activeWatches()).toBe(0);
 });
 
-it("checks often while following a chosen journey", async () => {
+it("#153 following a chosen journey switches the shared watch to the following profile", async () => {
   vi.mocked(locate).mockResolvedValue({ latitude: 53.5652, longitude: -7.7662, accuracy: 20, timestamp: Date.now() });
   const chosen = { first: { kind: "bus", label: "466", departS: 0, arriveS: 0, scheduledDepartS: 0, scheduledArriveS: 0, live: false, canceled: false }, second: null, spareMin: null } as const;
   await act(async () => root.render(<JourneyControls commute={commute} pack={pack} shuttles={[]}
     state={{ stage: "start", route: routeKey(commute), day: localDay(new Date()), chosen }}
     places={["Yard", "Pickup", "Town", "Station"]} onChange={vi.fn()} />));
-  await act(async () => vi.advanceTimersByTimeAsync(LOCATION_FOLLOWING_MS));
-  expect(locate).toHaveBeenCalledTimes(2);
+  await act(async () => locationSettled());
+  expect(currentProfile()).toBe("following");
+  expect(LOCATION_FOLLOWING_MS).toBeLessThan(LOCATION_IDLE_MS);
+  expect(activeWatches()).toBe(1);
 });
 
 it("does not use GPS while the app is in the background", async () => {
   vi.mocked(locate).mockResolvedValue({ latitude: 53.5652, longitude: -7.7662, accuracy: 20, timestamp: Date.now() });
   await mount();
+  await act(async () => locationSettled());
   const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => locationSettled());
+  expect(activeWatches()).toBe(0);
   await act(async () => vi.advanceTimersByTimeAsync(LOCATION_IDLE_MS * 3));
   expect(locate).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue("visible");
   await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  expect(locate).toHaveBeenCalledTimes(2);
+  await act(async () => locationSettled());
+  expect(activeWatches()).toBe(1);
   hidden.mockRestore();
 });
 

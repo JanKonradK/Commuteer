@@ -27,6 +27,14 @@ export function expectedTimeS(time: string | undefined, scheduledS: number): num
   return s + Math.round((scheduledS - s) / DAY_S) * DAY_S;
 }
 
+/**
+ * A board HH:MM on the day closest to `refS` (#022), else `fallbackS`.
+ * "23:58" read at 00:02 (refS = 120) is -120 s, not +23 h 56 min.
+ */
+export function boardTimeS(hhmm: string | undefined, refS: number, fallbackS: number): number {
+  return expectedTimeS(hhmm, refS) ?? fallbackS;
+}
+
 export type Outcome = { ok: true; prediction: Prediction } | { ok: false; reason: string };
 
 export function predictJourney(

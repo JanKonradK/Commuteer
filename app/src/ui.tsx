@@ -1,7 +1,9 @@
 // Shared UI pieces: auto-refresh, the route bar with refresh, and a two-time trip line.
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Icon } from "./icons";
+import { Odometer } from "./components/Odometer";
+import { Icon, type IconName } from "./icons";
+import { fmtCountdown } from "./lib/format";
 import { clock } from "./lib/predict";
 
 export const REFRESH_MS = 60_000;
@@ -10,47 +12,75 @@ export const LIVE_REFRESH_MS = 30_000;
 
 const visible = () => document.visibilityState !== "hidden";
 
-// One shared clock for every countdown on screen. It stops while the app is hidden
-// so the phone is not woken up just to redraw a screen nobody can see.
-const clockListeners = new Set<() => void>();
-let clockTimer: ReturnType<typeof setInterval> | undefined;
-const tickAll = () => clockListeners.forEach((f) => f());
-const onClockVisibility = () => {
-  if (clockTimer) clearInterval(clockTimer);
-  clockTimer = undefined;
-  if (visible() && clockListeners.size) {
-    tickAll();
-    clockTimer = setInterval(tickAll, 30_000);
+// Shared clock buckets by intervalMs (#288): stops while hidden so the phone is not woken up
+// just to redraw a screen nobody can see. 1 s only for hero/island when < 2 min, else 30 s.
+interface ClockBucket {
+  listeners: Set<() => void>;
+  timer?: ReturnType<typeof setInterval>;
+}
+const clockBuckets = new Map<number, ClockBucket>();
+let visibilityBound = false;
+
+const startBucket = (intervalMs: number, bucket: ClockBucket) => {
+  if (bucket.timer) clearInterval(bucket.timer);
+  bucket.timer = undefined;
+  if (visible() && bucket.listeners.size) {
+    bucket.timer = setInterval(() => bucket.listeners.forEach((f) => f()), intervalMs);
   }
 };
 
-/** Keep feed ages and countdowns moving between network refreshes. */
-export function useNow(): number {
+const onClockVisibility = () => {
+  for (const [intervalMs, bucket] of clockBuckets) {
+    if (bucket.timer) clearInterval(bucket.timer);
+    bucket.timer = undefined;
+    if (visible() && bucket.listeners.size) {
+      bucket.listeners.forEach((f) => f());
+      startBucket(intervalMs, bucket);
+    }
+  }
+};
+
+/** Keep feed ages and countdowns moving between network refreshes (#288). */
+export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    const step = Math.max(500, Math.round(intervalMs));
     const update = () => setNow(Date.now());
-    clockListeners.add(update);
-    if (clockListeners.size === 1) {
-      document.addEventListener("visibilitychange", onClockVisibility);
-      if (visible()) clockTimer = setInterval(tickAll, 30_000);
+    let bucket = clockBuckets.get(step);
+    if (!bucket) {
+      bucket = { listeners: new Set() };
+      clockBuckets.set(step, bucket);
     }
+    bucket.listeners.add(update);
+    if (!visibilityBound) {
+      visibilityBound = true;
+      document.addEventListener("visibilitychange", onClockVisibility);
+    }
+    if (bucket.listeners.size === 1) startBucket(step, bucket);
     return () => {
-      clockListeners.delete(update);
-      if (!clockListeners.size) {
-        if (clockTimer) clearInterval(clockTimer);
-        clockTimer = undefined;
+      bucket!.listeners.delete(update);
+      if (!bucket!.listeners.size) {
+        if (bucket!.timer) clearInterval(bucket!.timer);
+        clockBuckets.delete(step);
+      }
+      if (!clockBuckets.size && visibilityBound) {
+        visibilityBound = false;
         document.removeEventListener("visibilitychange", onClockVisibility);
       }
     };
-  }, []);
+  }, [intervalMs]);
   return now;
 }
 
 /**
  * Runs `load` now, every `intervalMs` while the app is visible, and on demand.
  * Nothing runs while the app is in the background; it catches up when reopened.
+ *
+ * A dependency change keeps the previous `data` on screen while the new request runs
+ * (#071, no blank "Loading…" flash); `refreshing` is true meanwhile. Data is cleared only
+ * when `resetKey` changes (e.g. different route endpoints), where old data would mislead.
  */
-export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], intervalMs = REFRESH_MS) {
+export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], intervalMs = REFRESH_MS, resetKey?: string) {
   const [data, setData] = useState<T | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,6 +88,7 @@ export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], inter
   const request = useRef(0);
   const every = useRef(intervalMs);
   const restart = useRef<(() => void) | null>(null);
+  const lastKey = useRef(resetKey);
 
   // `deps` comes from the caller: whatever the load function reads (e.g. chosen stops).
   const run = useCallback(async () => {
@@ -78,8 +109,11 @@ export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], inter
   }, deps);
 
   useEffect(() => {
-    setData(null);
-    setAt(null);
+    if (lastKey.current !== resetKey) {
+      lastKey.current = resetKey;
+      setData(null);
+      setAt(null);
+    }
     setError(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
@@ -114,7 +148,7 @@ export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], inter
     restart.current?.();
   }, [intervalMs]);
 
-  return { data, at, loading, error, refresh: run, setData };
+  return { data, at, loading, error, refresh: run, setData, refreshing: loading && data !== null };
 }
 
 /** "09:05" from a timestamp, in the same 24-hour style as every other time in the app. */
@@ -133,15 +167,25 @@ export function UpdatedText(props: { at: number | null; loading: boolean; stale:
   );
 }
 
+/** Calm refresh (#299): one 360° turn per completed fetch instead of an infinite spin. */
 export function RefreshButton(props: { loading: boolean; onRefresh: () => void }) {
+  const wasLoading = useRef(props.loading);
+  const [turns, setTurns] = useState(0);
+  useEffect(() => {
+    if (wasLoading.current && !props.loading) setTurns((t) => t + 1);
+    wasLoading.current = props.loading;
+  }, [props.loading]);
   return (
     <button
-      className={`icon-button refresh ${props.loading ? "spin" : ""}`}
+      className={`icon-button refresh btn${props.loading ? " busy" : ""}`}
       aria-label="Refresh"
+      aria-busy={props.loading || undefined}
       onClick={props.onRefresh}
       disabled={props.loading}
     >
-      <Icon name="refresh" size={20} />
+      <span className="refresh-rotor" style={{ transform: `rotate(${turns * 360}deg)` }}>
+        <Icon name="refresh" size={20} />
+      </span>
     </button>
   );
 }
@@ -209,12 +253,9 @@ export function Time(props: { s: number; scheduledS?: number; className?: string
   );
 }
 
-/** "now" / "in 12 min" / "in 2 h 5 min" */
+/** "now" / "in 12 min" / "in 2 h 5 min" (#282). */
 export function countdown(seconds: number): string {
-  const min = Math.round(seconds / 60);
-  if (min <= 0) return "now";
-  if (min < 60) return `in ${min} min`;
-  return `in ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`;
+  return fmtCountdown(seconds);
 }
 
 export function secondsSinceMidnight(d = new Date()): number {
@@ -235,10 +276,16 @@ export function Times(props: {
   return (
     <div className={`times${props.live ? " live" : ""}`}>
       <div>
-        {(props.departLabel || props.nowS !== undefined) && <small>
-          {props.departLabel}
-          {props.nowS !== undefined && <span className={`countdown${props.departS - props.nowS <= 10 * 60 ? " urgent" : ""}`}>{countdown(props.departS - props.nowS)}</span>}
-        </small>}
+        {(props.departLabel || props.nowS !== undefined) && (
+          <small>
+            {props.departLabel}
+            {props.nowS !== undefined && (
+              <span className={`countdown${props.departS - props.nowS <= 10 * 60 ? " urgent" : ""}`}>
+                <Odometer value={fmtCountdown(props.departS - props.nowS)} />
+              </span>
+            )}
+          </small>
+        )}
         <Time s={props.departS} scheduledS={props.scheduledDepartS} className="big" />
       </div>
       <span className="track" aria-hidden />
@@ -250,12 +297,63 @@ export function Times(props: {
   );
 }
 
+export type ChipTone = "good" | "warn" | "ok" | "bad" | "accent" | "neutral" | "none";
+
 /** Colour for a live delay in minutes (null = no live data). */
 export function delayTone(delayMin: number | null): "good" | "ok" | "bad" | "none" {
   if (delayMin === null) return "none";
   return delayMin <= 1 ? "good" : delayMin <= 5 ? "ok" : "bad";
 }
 
-export function Chip(props: { tone: "good" | "ok" | "bad" | "none" | "accent"; children: React.ReactNode }) {
-  return <span className={`chip ${props.tone}`}>{props.children}</span>;
+/** Unified chip system (#261): good / warn / bad / accent / neutral (+ ok/none aliases). */
+export function Chip(props: {
+  tone: ChipTone;
+  icon?: IconName;
+  title?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const toneClass = props.tone === "warn" ? "warn ok" : props.tone === "neutral" ? "neutral none" : props.tone;
+  return (
+    <span className={`chip ${toneClass}${props.className ? ` ${props.className}` : ""}`} title={props.title}>
+      {props.icon && <Icon name={props.icon} size={14} />}
+      {props.children}
+    </span>
+  );
+}
+
+/** True when the failure looks like a network/offline condition rather than a source error (#269). */
+export function isOfflineError(error: string | null | undefined): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (!error) return false;
+  return /\b(offline|network|failed to fetch|load failed|networkerror)\b/i.test(error);
+}
+
+/** Distinct offline banner vs source-failure banner with retry (#269). */
+export function StatusBanner(props: {
+  source: string;
+  error: string | null;
+  at?: number | null;
+  onRetry?: () => void;
+}) {
+  if (!props.error) return null;
+  const offline = isOfflineError(props.error);
+  const time = props.at ? wallClock(props.at) : "";
+  return (
+    <div className={`status-banner ${offline ? "offline" : "source-error"}`} role="status">
+      <Icon name={offline ? "radar" : "alert"} size={16} />
+      <span className="status-banner-text">
+        {offline
+          ? time
+            ? `Offline · last update ${time}`
+            : "Offline · showing saved timetable"
+          : `${props.source} not responding`}
+      </span>
+      {props.onRetry && (
+        <button type="button" className="small-btn btn" onClick={props.onRetry}>
+          Retry
+        </button>
+      )}
+    </div>
+  );
 }

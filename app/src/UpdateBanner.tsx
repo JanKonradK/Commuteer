@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { BrandLogo } from "./BrandLogo";
 import { APP_VERSION, CHECK_INTERVAL_MS, checkForUpdate, installUpdate, type Release } from "./lib/update";
 
 type State =
@@ -47,8 +48,9 @@ export function UpdateBanner({ updates }: { updates: ReturnType<typeof useUpdate
   if (state.kind === "available" || (state.kind === "error" && state.release)) {
     const release = state.release as Release;
     return (
-      <div className="update">
-        <div>
+      <div className="update update-toast glass" role="status">
+        <BrandLogo size={20} label="" />
+        <div className="update-body">
           <strong>Version {release.version} is available</strong>
           {state.kind === "error" ? (
             <div className="update-error">{state.message}</div>
@@ -56,7 +58,7 @@ export function UpdateBanner({ updates }: { updates: ReturnType<typeof useUpdate
             release.notes && <div className="update-notes">{release.notes.split("\n")[0]}</div>
           )}
         </div>
-        <button className="primary" onClick={() => void install(release)}>
+        <button className="primary btn" onClick={() => void install(release)}>
           Install
         </button>
       </div>
@@ -64,11 +66,17 @@ export function UpdateBanner({ updates }: { updates: ReturnType<typeof useUpdate
   }
   if (state.kind === "downloading") {
     const pct = state.progress === null ? null : Math.round(state.progress * 100);
+    const frac = Math.max(0.05, Math.min(1, (pct ?? 15) / 100));
     return (
-      <div className="update">
-        <strong>Downloading {state.release.version}…{pct !== null && ` ${pct}%`}</strong>
-        <div className="update-bar">
-          <span style={{ width: `${pct ?? 15}%` }} />
+      <div className="update update-toast glass" role="status">
+        <BrandLogo size={20} label="" />
+        <div className="update-body">
+          <strong>
+            Downloading {state.release.version}…{pct !== null && ` ${pct}%`}
+          </strong>
+          <div className="update-bar" role="progressbar" aria-valuenow={pct ?? 15} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ transform: `scaleX(${frac})` }} />
+          </div>
         </div>
       </div>
     );

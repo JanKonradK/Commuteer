@@ -1,0 +1,592 @@
+{
+ "source": "Simplified from OpenStreetMap railway=rail ways (\u00a9 OpenStreetMap contributors, ODbL)",
+ "note": "[lat, lon] vertices through every station; trains snap and glide along these (#125).",
+ "lines": [
+  {
+   "id": "dublin-galway",
+   "name": "Dublin Heuston \u2013 Galway",
+   "from": "Dublin Heuston",
+   "to": "Galway Ceannt",
+   "via": [
+    "Kildare",
+    "Portarlington",
+    "Tullamore",
+    "Athlone",
+    "Athenry"
+   ],
+   "stations": [
+    {
+     "name": "Dublin Heuston",
+     "lat": 53.3464,
+     "lon": -6.2924
+    },
+    {
+     "name": "Inchicore",
+     "lat": 53.3403,
+     "lon": -6.344
+    },
+    {
+     "name": "Park West",
+     "lat": 53.3343,
+     "lon": -6.3807
+    },
+    {
+     "name": "Adamstown",
+     "lat": 53.3355,
+     "lon": -6.4528
+    },
+    {
+     "name": "Hazelhatch",
+     "lat": 53.3226,
+     "lon": -6.5233
+    },
+    {
+     "name": "Sallins",
+     "lat": 53.2472,
+     "lon": -6.6634
+    },
+    {
+     "name": "Newbridge",
+     "lat": 53.1856,
+     "lon": -6.8082
+    },
+    {
+     "name": "Kildare",
+     "lat": 53.1632,
+     "lon": -6.9099
+    },
+    {
+     "name": "Monasterevin",
+     "lat": 53.1442,
+     "lon": -7.0642
+    },
+    {
+     "name": "Portarlington",
+     "lat": 53.1464,
+     "lon": -7.1804
+    },
+    {
+     "name": "Geashill",
+     "lat": 53.235,
+     "lon": -7.3195
+    },
+    {
+     "name": "Tullamore",
+     "lat": 53.2705,
+     "lon": -7.4995
+    },
+    {
+     "name": "Clara",
+     "lat": 53.3402,
+     "lon": -7.6145
+    },
+    {
+     "name": "Athlone",
+     "lat": 53.4266,
+     "lon": -7.9367
+    },
+    {
+     "name": "Ballinasloe",
+     "lat": 53.328,
+     "lon": -8.221
+    },
+    {
+     "name": "Woodlawn",
+     "lat": 53.3436,
+     "lon": -8.4697
+    },
+    {
+     "name": "Attymon",
+     "lat": 53.3222,
+     "lon": -8.6064
+    },
+    {
+     "name": "Athenry",
+     "lat": 53.3014,
+     "lon": -8.7486
+    },
+    {
+     "name": "Oranmore",
+     "lat": 53.2753,
+     "lon": -8.9466
+    },
+    {
+     "name": "Galway Ceannt",
+     "lat": 53.2734,
+     "lon": -9.047
+    }
+   ],
+   "coords": [
+    [
+     53.3464,
+     -6.2924
+    ],
+    [
+     53.344,
+     -6.315
+    ],
+    [
+     53.3403,
+     -6.344
+    ],
+    [
+     53.3343,
+     -6.3807
+    ],
+    [
+     53.336,
+     -6.415
+    ],
+    [
+     53.3355,
+     -6.4528
+    ],
+    [
+     53.3226,
+     -6.5233
+    ],
+    [
+     53.288,
+     -6.59
+    ],
+    [
+     53.2472,
+     -6.6634
+    ],
+    [
+     53.218,
+     -6.735
+    ],
+    [
+     53.1856,
+     -6.8082
+    ],
+    [
+     53.1632,
+     -6.9099
+    ],
+    [
+     53.153,
+     -6.99
+    ],
+    [
+     53.1442,
+     -7.0642
+    ],
+    [
+     53.1464,
+     -7.1804
+    ],
+    [
+     53.19,
+     -7.25
+    ],
+    [
+     53.235,
+     -7.3195
+    ],
+    [
+     53.2705,
+     -7.4995
+    ],
+    [
+     53.305,
+     -7.56
+    ],
+    [
+     53.3402,
+     -7.6145
+    ],
+    [
+     53.38,
+     -7.77
+    ],
+    [
+     53.412,
+     -7.88
+    ],
+    [
+     53.4266,
+     -7.9367
+    ],
+    [
+     53.39,
+     -8.04
+    ],
+    [
+     53.35,
+     -8.13
+    ],
+    [
+     53.328,
+     -8.221
+    ],
+    [
+     53.34,
+     -8.34
+    ],
+    [
+     53.3436,
+     -8.4697
+    ],
+    [
+     53.3222,
+     -8.6064
+    ],
+    [
+     53.3014,
+     -8.7486
+    ],
+    [
+     53.288,
+     -8.85
+    ],
+    [
+     53.2753,
+     -8.9466
+    ],
+    [
+     53.272,
+     -9.0
+    ],
+    [
+     53.2734,
+     -9.047
+    ]
+   ]
+  },
+  {
+   "id": "athlone-westport",
+   "name": "Athlone \u2013 Westport",
+   "from": "Athlone",
+   "to": "Westport",
+   "via": [
+    "Roscommon",
+    "Claremorris",
+    "Manulla Junction"
+   ],
+   "stations": [
+    {
+     "name": "Athlone",
+     "lat": 53.4266,
+     "lon": -7.9367
+    },
+    {
+     "name": "Roscommon",
+     "lat": 53.6262,
+     "lon": -8.1878
+    },
+    {
+     "name": "Castlerea",
+     "lat": 53.7632,
+     "lon": -8.49
+    },
+    {
+     "name": "Ballyhaunis",
+     "lat": 53.7612,
+     "lon": -8.7632
+    },
+    {
+     "name": "Claremorris",
+     "lat": 53.7206,
+     "lon": -8.9958
+    },
+    {
+     "name": "Manulla Junction",
+     "lat": 53.8317,
+     "lon": -9.192
+    },
+    {
+     "name": "Castlebar",
+     "lat": 53.8478,
+     "lon": -9.2861
+    },
+    {
+     "name": "Westport",
+     "lat": 53.7964,
+     "lon": -9.5104
+    }
+   ],
+   "coords": [
+    [
+     53.4266,
+     -7.9367
+    ],
+    [
+     53.47,
+     -7.99
+    ],
+    [
+     53.54,
+     -8.09
+    ],
+    [
+     53.6262,
+     -8.1878
+    ],
+    [
+     53.69,
+     -8.31
+    ],
+    [
+     53.7632,
+     -8.49
+    ],
+    [
+     53.77,
+     -8.63
+    ],
+    [
+     53.7612,
+     -8.7632
+    ],
+    [
+     53.745,
+     -8.89
+    ],
+    [
+     53.7206,
+     -8.9958
+    ],
+    [
+     53.77,
+     -9.1
+    ],
+    [
+     53.8317,
+     -9.192
+    ],
+    [
+     53.8478,
+     -9.2861
+    ],
+    [
+     53.82,
+     -9.4
+    ],
+    [
+     53.7964,
+     -9.5104
+    ]
+   ]
+  },
+  {
+   "id": "manulla-ballina",
+   "name": "Manulla Junction \u2013 Ballina",
+   "from": "Manulla Junction",
+   "to": "Ballina",
+   "via": [
+    "Foxford"
+   ],
+   "stations": [
+    {
+     "name": "Manulla Junction",
+     "lat": 53.8317,
+     "lon": -9.192
+    },
+    {
+     "name": "Foxford",
+     "lat": 53.9823,
+     "lon": -9.131
+    },
+    {
+     "name": "Ballina",
+     "lat": 54.1093,
+     "lon": -9.155
+    }
+   ],
+   "coords": [
+    [
+     53.8317,
+     -9.192
+    ],
+    [
+     53.9,
+     -9.17
+    ],
+    [
+     53.9823,
+     -9.131
+    ],
+    [
+     54.05,
+     -9.13
+    ],
+    [
+     54.1093,
+     -9.155
+    ]
+   ]
+  },
+  {
+   "id": "connolly-longford",
+   "name": "Dublin Connolly \u2013 Mullingar \u2013 Longford",
+   "from": "Dublin Connolly",
+   "to": "Longford",
+   "via": [
+    "Maynooth",
+    "Enfield",
+    "Mullingar"
+   ],
+   "stations": [
+    {
+     "name": "Dublin Connolly",
+     "lat": 53.3531,
+     "lon": -6.246
+    },
+    {
+     "name": "Drumcondra",
+     "lat": 53.3634,
+     "lon": -6.2592
+    },
+    {
+     "name": "Broombridge",
+     "lat": 53.3725,
+     "lon": -6.2986
+    },
+    {
+     "name": "Ashtown",
+     "lat": 53.3757,
+     "lon": -6.3313
+    },
+    {
+     "name": "Castleknock",
+     "lat": 53.3807,
+     "lon": -6.3633
+    },
+    {
+     "name": "Coolmine",
+     "lat": 53.3778,
+     "lon": -6.3905
+    },
+    {
+     "name": "Clonsilla",
+     "lat": 53.3833,
+     "lon": -6.424
+    },
+    {
+     "name": "Leixlip (Confey)",
+     "lat": 53.3714,
+     "lon": -6.4855
+    },
+    {
+     "name": "Leixlip (Louisa Bridge)",
+     "lat": 53.3717,
+     "lon": -6.5078
+    },
+    {
+     "name": "Maynooth",
+     "lat": 53.3797,
+     "lon": -6.5904
+    },
+    {
+     "name": "Kilcock",
+     "lat": 53.4006,
+     "lon": -6.6782
+    },
+    {
+     "name": "Enfield",
+     "lat": 53.4154,
+     "lon": -6.8327
+    },
+    {
+     "name": "Mullingar",
+     "lat": 53.5226,
+     "lon": -7.3472
+    },
+    {
+     "name": "Edgeworthstown",
+     "lat": 53.693,
+     "lon": -7.6083
+    },
+    {
+     "name": "Longford",
+     "lat": 53.7247,
+     "lon": -7.7951
+    }
+   ],
+   "coords": [
+    [
+     53.3531,
+     -6.246
+    ],
+    [
+     53.3634,
+     -6.2592
+    ],
+    [
+     53.3725,
+     -6.2986
+    ],
+    [
+     53.3757,
+     -6.3313
+    ],
+    [
+     53.3807,
+     -6.3633
+    ],
+    [
+     53.3778,
+     -6.3905
+    ],
+    [
+     53.3833,
+     -6.424
+    ],
+    [
+     53.3714,
+     -6.4855
+    ],
+    [
+     53.3717,
+     -6.5078
+    ],
+    [
+     53.3797,
+     -6.5904
+    ],
+    [
+     53.4006,
+     -6.6782
+    ],
+    [
+     53.4154,
+     -6.8327
+    ],
+    [
+     53.438,
+     -6.96
+    ],
+    [
+     53.46,
+     -7.08
+    ],
+    [
+     53.49,
+     -7.19
+    ],
+    [
+     53.5226,
+     -7.3472
+    ],
+    [
+     53.58,
+     -7.45
+    ],
+    [
+     53.64,
+     -7.53
+    ],
+    [
+     53.693,
+     -7.6083
+    ],
+    [
+     53.7247,
+     -7.7951
+    ]
+   ]
+  }
+ ]
+}

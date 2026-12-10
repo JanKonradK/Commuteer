@@ -95,7 +95,9 @@ export function followPhoneLocation(
   }
   return result("start");
 }
-export async function locate(): Promise<LocationFix> {
+export async function locate(
+  opts: { timeout?: number; maximumAge?: number; enableHighAccuracy?: boolean } = {},
+): Promise<LocationFix> {
   if (Capacitor.isNativePlatform()) {
     let permission = await Geolocation.checkPermissions();
     if (permission.location !== "granted" && permission.coarseLocation !== "granted" && permission.location !== "denied") {
@@ -105,7 +107,11 @@ export async function locate(): Promise<LocationFix> {
       throw new Error("Location permission is off. Enable it in Android app settings.");
     }
   }
-  const position = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  const position = await Geolocation.getCurrentPosition({
+    enableHighAccuracy: opts.enableHighAccuracy ?? true,
+    timeout: opts.timeout ?? 15000,
+    maximumAge: opts.maximumAge ?? 10000,
+  });
   return { latitude: position.coords.latitude, longitude: position.coords.longitude,
     accuracy: position.coords.accuracy, timestamp: position.timestamp };
 }
