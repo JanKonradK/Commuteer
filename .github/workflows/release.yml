@@ -51,6 +51,56 @@ jobs:
             exit 1
           fi
 
+      # Release gates (#343): a release must not ship data that is about to go stale.
+      # - the bundled bus pack (offline fallback) needs >= 30 days left, unless the published
+      #   data manifest already has a newer pack the app will download;
+      # - the bundled arrival-odds bands must be at most 14 days old.
+      - name: Release gates (bundled pack and bands freshness)
+        env:
+          PACK_MIN_DAYS: 30
+          BANDS_MAX_AGE_DAYS: 14
+        run: |
+          set -euo pipefail
+          left=$(PYTHONPATH=../src python3 -m commuteer.buses.pack days-left --pack src/data/bus-pack.json)
+          echo "Bundled pack: $left days left (minimum $PACK_MIN_DAYS)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fail=0
+          if [ "$left" -lt "$PACK_MIN_DAYS" ]; then
+            api=$(sed -n 's/.*BUS_LIVE_URL = "\([^"]*\)".*/\1/p' src/lib/buses.ts | head -n1)
+            manifest=$(curl -fsS --max-time 20 "${api}?data=manifest" || echo '{}')
+            newer=$(MANIFEST="$manifest" python3 - <<'PY'
+          import json, os
+          pack = json.load(open("src/data/bus-pack.json", encoding="utf-8"))
+          bundled = pack["start"].replace("-", "")
+          try:
+              published = json.loads(os.environ["MANIFEST"]).get("pack", {}).get("version", "")
+          except ValueError:
+              published = ""
+          # Manifest versions are "YYYYMMDD-<sha>": newer when published after the bundled start.
+          print("yes" if published[:8].isdigit() and published[:8] > bundled else "no")
+          PY
+            )
+            if [ "$newer" = "yes" ]; then
+              echo "Published manifest has a newer pack: the app updates itself, gate passes." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Bundled bus pack expires in $left days and the published manifest is not newer. Run the pack workflow first."
+              fail=1
+            fi
+          fi
+          age=$(python3 - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          b = json.load(open("src/model/bus-bands.json", encoding="utf-8"))
+          generated = datetime.fromisoformat(b["generated"])
+          print((datetime.now(timezone.utc) - generated).days)
+          PY
+          )
+          echo "Bundled bands: generated $age days ago (maximum $BANDS_MAX_AGE_DAYS)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$age" -gt "$BANDS_MAX_AGE_DAYS" ]; then
+            echo "::error::bus-bands.json is $age days old. Re-run: uv run commuteer-buses bands --data data --out app/src/model/bus-bands.json"
+            fail=1
+          fi
+          exit "$fail"
+
       # Android only installs an update signed with the key already on the phone,
       # so a release without that key must not ship an APK.
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -88,6 +138,9 @@ jobs:
             echo
             echo "Installed apps update themselves: tap **Install** on the update banner, or **Check for updates** in Settings."
             echo "Your saved trips and timetables stay on the phone and are kept by updates."
+            echo
+            # Brand mark (#330), below "## Download" so the in-app notes stay text only.
+            echo "![Commuteer](https://raw.githubusercontent.com/${{ github.repository }}/$RELEASE_TAG/docs/brand/release-header.png)"
           } > dist/release-notes.md
           cat dist/release-notes.md dist/release/SHA256SUMS.txt
 

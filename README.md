@@ -1,4 +1,6 @@
-# Commuteer
+<p align="center">
+  <img src="app/src/assets/logo-lockup.svg" alt="Commuteer" height="64" />
+</p>
 
 Public transport planning that works from how reliable each train *actually* is, not just the timetable. It's built for commuters in Ireland, starting with the Midlands.
 
@@ -17,6 +19,15 @@ flowchart LR
     NN --> CQR[Conformal calibration<br/>80% target]
     CQR --> TS[On-device TypeScript<br/>forward pass in the app]
     NN -. tracked .-> ML[MLflow]
+
+    style EB fill:#121219,stroke:#38D6F5,color:#F4F4F6
+    style L fill:#121219,stroke:#38D6F5,color:#F4F4F6
+    style S3 fill:#121219,stroke:#8FA2FF,color:#F4F4F6
+    style F fill:#121219,stroke:#8FA2FF,color:#F4F4F6
+    style NN fill:#15121F,stroke:#C77DFF,color:#F4F4F6
+    style CQR fill:#15121F,stroke:#C77DFF,color:#F4F4F6
+    style TS fill:#121219,stroke:#46C795,color:#F4F4F6
+    style ML fill:#121219,stroke:#B8C4D6,color:#F4F4F6
 ```
 
 | Benchmark (test set) | Average error (min) | Pinball loss | 80% range covers |
@@ -176,6 +187,15 @@ terraform init && terraform apply
 # Add the Transport for Ireland key (https://developer.nationaltransport.ie):
 aws ssm put-parameter --name /commuteer/nta_api_key --type SecureString --overwrite --value <key>
 ```
+
+## Documentation
+
+- [Architecture](docs/architecture.md) — RAPTOR planner, α-β ETA fusion, versioned data bundle, live data provider, Android FGS ride mode, feature flags, brand pipeline, and licences.
+- [Design system](docs/design.md) — colour roles, OKLCH hue/contrast rules, obsidian glass & smoked frost materials, blur/animation budget, pan-time swap, and low-power mode.
+- [Operations & privacy](docs/ops.md) — AWS cost table (`eu-north-1`), spend-limit runbook, weekly pack refresh, CARTO tile terms, and privacy guarantees.
+- [Performance & battery](docs/perf.md) — 60 fps map verification protocol and Android Doze/ride battery budgets.
+- [Brand specification](docs/brand/commuteer-brand.md) — "The Loop" construction grid, palette tokens, and icon asset matrix.
+- [Changelog](CHANGELOG.md) — v0.6.0 summary and links to prior releases.
 
 ## Roadmap
 
