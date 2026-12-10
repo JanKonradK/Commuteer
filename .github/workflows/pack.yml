@@ -1,0 +1,159 @@
+name: Bus pack refresh
+
+# #095: weekly, rebuild the regional bus timetable pack + route shapes from TFI's GTFS
+# static feed and publish them into the versioned app data bundle in S3
+# (gold/app-data/{pack,shapes}/<version>.json + manifest.json), which installed apps fetch
+# through bus_live. Uploading waits for a reviewer to approve the `production-data`
+# environment. A dry run uploads under gold/app-data/staging/ and leaves the live manifest
+# alone (see docs/ops.md for cleaning up staging objects afterwards).
+#
+# Setup (once): `terraform apply` with github_repository set, then in GitHub create the
+# `production-data` environment with required reviewers and the variables
+# AWS_PACK_ROLE_ARN (terraform output github_pack_role_arn) and DATA_BUCKET.
+
+on:
+  schedule:
+    # Mondays 06:17 UTC: clear of the nightly bus_history export (04:00 Irish time), which
+    # also rewrites manifest.json.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Upload under gold/app-data/staging/ and leave the live manifest untouched'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bus-pack
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-north-1 # the project's selected Region; nothing runs anywhere else
+  GTFS_URL: https://www.transportforireland.ie/transitData/Data/GTFS_All.zip
+  # Bundled fallback in the app is refreshed by PR only when it has fewer days left than this.
+  BUNDLED_MIN_DAYS: 45
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      bundled_days_left: ${{ steps.bundled.outputs.days_left }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+
+      - name: Download TFI GTFS static
+        run: |
+          mkdir -p data/gtfs
+          curl --fail --silent --show-error --location --retry 3 --max-time 600 \
+            -o data/gtfs/GTFS_All.zip "$GTFS_URL"
+          unzip -l data/gtfs/GTFS_All.zip | tail -n 1
+
+      - name: Build pack + shapes
+        run: uv run commuteer-buses pack --gtfs data/gtfs/GTFS_All.zip --out out/bus-pack.json
+
+      - name: Check part sizes (< 4 MB gzipped each, shapes <= 180 KB raw)
+        run: uv run commuteer-buses publish --check-only --pack out/bus-pack.json --shapes out/bus-shapes.json
+
+      - name: Days left in the bundled fallback pack
+        id: bundled
+        run: |
+          left=$(uv run commuteer-buses days-left --pack app/src/data/bus-pack.json)
+          echo "days_left=$left" >> "$GITHUB_OUTPUT"
+          echo "Bundled pack: $left days left (PR threshold $BUNDLED_MIN_DAYS)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bus-pack
+          path: out/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production-data # manual approval gate (required reviewers)
+    permissions:
+      contents: read
+      id-token: write # OIDC -> the commuteer-github-pack role (PutObject/GetObject on gold/app-data/*)
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: bus-pack
+          path: out/
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PACK_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: commuteer-bus-pack-${{ github.run_id }}
+
+      - name: Upload to the app data bundle
+        env:
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          staging=""
+          if [ "$DRY_RUN" = "true" ]; then staging="--staging"; fi
+          uv run commuteer-buses publish --pack out/bus-pack.json --shapes out/bus-shapes.json \
+            --bucket "$DATA_BUCKET" $staging | tee published.json
+          {
+            echo "### Published (dry run: $DRY_RUN)"
+            echo '```json'
+            cat published.json
+            echo '```'
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run wrote under gold/app-data/staging/. Decide whether to keep or delete"
+              echo "those objects (docs/ops.md, \"After a dry run\")."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  bundled-fallback:
+    needs: [build, publish]
+    # 45 = BUNDLED_MIN_DAYS (the env context is not readable in a job-level `if`).
+    if: >-
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+      && fromJSON(needs.build.outputs.bundled_days_left) < 45
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: bus-pack
+          path: out/
+      - name: Open a PR refreshing the bundled pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYS_LEFT: ${{ needs.build.outputs.bundled_days_left }}
+        run: |
+          branch="chore/bus-pack-$(date -u +%Y%m%d)"
+          cp out/bus-pack.json app/src/data/bus-pack.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add app/src/data/bus-pack.json
+          if git diff --cached --quiet; then echo "Bundled pack already current."; exit 0; fi
+          git commit -m "chore: refresh bundled bus pack ($DAYS_LEFT days were left)"
+          git push --force-with-lease origin "$branch"
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+            --title "Refresh bundled bus pack" \
+            --body "The bundled offline bus pack had $DAYS_LEFT days left (threshold $BUNDLED_MIN_DAYS). Built by run ${{ github.run_id }} from TFI GTFS static; the same pack is live in the app data bundle." \
+            || echo "PR for $branch already exists."

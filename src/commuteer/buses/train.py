@@ -24,6 +24,7 @@ import pandas as pd
 from commuteer.delays.baselines import GradientBoosting
 from commuteer.delays.metrics import TARGET_COVERAGE, apply_margin, conformal_margin, score
 from commuteer.delays.neural import NeuralConfig, NeuralQuantile
+from commuteer.delays.train import safe_margin
 
 log = logging.getLogger(__name__)
 EXPERIMENT = "bus-delay"
@@ -121,7 +122,8 @@ def evaluate_all(df: pd.DataFrame, epochs: int) -> tuple[pd.DataFrame, str, pd.D
     y_test = test["actual"].to_numpy(dtype=float)
     rows, calibrated = [], {}
     for name, (pc, pt) in candidates.items():
-        margin = conformal_margin(y_calib, pc, TARGET_COVERAGE)
+        # Same rule as the train model (#097): a negative margin never narrows the range.
+        margin = safe_margin(conformal_margin(y_calib, pc, TARGET_COVERAGE))
         calibrated[name] = apply_margin(pt, margin)
         rows.append({"model": name, **score(y_test, calibrated[name]).as_dict()})
     results = pd.DataFrame(rows)

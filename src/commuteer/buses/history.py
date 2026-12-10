@@ -17,6 +17,7 @@ pipeline (`commuteer.delays`) trains on buses unchanged.
 
 from __future__ import annotations
 
+import bisect
 import csv
 import gzip
 import io
@@ -196,6 +197,43 @@ def passage_times(fixes: list[Fix], stops: list[StopTime]) -> list[float | None]
     return out
 
 
+DWELL_RADIUS_M = 50
+DWELL_WINDOW_S = 600
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = (
+        math.sin((p2 - p1) / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_M * math.asin(min(1.0, math.sqrt(a)))
+
+
+def dwell_times(
+    fixes: list[Fix], stops: list[StopTime], passages: list[float | None]
+) -> list[float | None]:
+    """Seconds the bus was seen standing near each stop (a lower bound: fixes are ~30 s apart).
+
+    The span between the first and last GPS fix within DWELL_RADIUS_M of the stop, among
+    fixes close in time to the matched passage. None when no fix came that close."""
+    ts = [f.t for f in fixes]  # fixes are time-ordered
+    out: list[float | None] = []
+    for stop, passed in zip(stops, passages, strict=True):
+        if passed is None:
+            out.append(None)
+            continue
+        lo = bisect.bisect_left(ts, passed - DWELL_WINDOW_S)
+        hi = bisect.bisect_right(ts, passed + DWELL_WINDOW_S)
+        near = [
+            f.t
+            for f in fixes[lo:hi]
+            if haversine_m(f.lat, f.lon, stop.lat, stop.lon) <= DWELL_RADIUS_M
+        ]
+        out.append(float(max(near) - min(near)) if near else None)
+    return out
+
+
 def service_midnight(start_date: str) -> int:
     """Unix time of Irish local midnight at the start of a GTFS service date (YYYYMMDD).
 
@@ -216,9 +254,11 @@ def stop_events(
             continue
         midnight = service_midnight(start_date)
         times = passage_times(trip_fixes, info.stops)
+        dwells = dwell_times(trip_fixes, info.stops, times)
         last = len(info.stops) - 1
         for i, (stop, t) in enumerate(zip(info.stops, times, strict=True)):
             delay = None if t is None else (t - midnight - stop.sched_s) / 60
+            prev = info.stops[i - 1] if i else None
             rows.append(
                 {
                     "service_date": date(
@@ -233,6 +273,13 @@ def stop_events(
                     "sched_dep_s": float(stop.sched_s),
                     "arr_delay_min": delay,
                     "dep_delay_min": delay,
+                    # Distance from the previous stop (straight line), for segment speeds.
+                    "dist_m": (
+                        None
+                        if prev is None
+                        else round(haversine_m(prev.lat, prev.lon, stop.lat, stop.lon), 1)
+                    ),
+                    "dwell_s": dwells[i],
                 }
             )
     return rows
@@ -351,7 +398,7 @@ def prediction_examples(
 
 EVENT_COLUMNS = [
     "service_date", "train_code", "route", "station", "loc_order", "loc_type",
-    "sched_arr_s", "sched_dep_s", "arr_delay_min", "dep_delay_min",
+    "sched_arr_s", "sched_dep_s", "arr_delay_min", "dep_delay_min", "dist_m", "dwell_s",
 ]  # fmt: skip
 
 
@@ -365,6 +412,46 @@ def to_csv_gz(rows: list[dict[str, object]], columns: list[str]) -> bytes:
 
 def silver_key(kind: str, day: date) -> str:
     return f"silver/{kind}/date={day.isoformat()}/{kind}.csv.gz"
+
+
+WINDOW_DAYS = 28
+
+
+def _key_date(key: str) -> date | None:
+    for part in key.split("/"):
+        if part.startswith("date="):
+            try:
+                return date.fromisoformat(part[5:])
+            except ValueError:
+                return None
+    return None
+
+
+def silver_window_keys(
+    sink: Sink, kind: str, end: date | None = None, days: int = WINDOW_DAYS
+) -> list[str]:
+    """Silver files of `kind` for the `days` service days ending at `end` (default: newest)."""
+    dated = [
+        (d, k)
+        for k in sink.list_keys(f"silver/{kind}/")
+        if k.endswith(".csv.gz") and (d := _key_date(k)) is not None
+    ]
+    if not dated:
+        return []
+    last = end or max(d for d, _ in dated)
+    first = last - timedelta(days=days - 1)
+    return [k for d, k in sorted(dated) if first <= d <= last]
+
+
+def read_csv_gz(blob: bytes) -> list[dict[str, str]]:
+    with gzip.open(io.BytesIO(blob), "rt", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def iter_silver(sink: Sink, keys: Iterable[str]) -> Iterator[list[dict[str, str]]]:
+    """One batch of rows per silver file (one service day each), read lazily."""
+    for key in keys:
+        yield read_csv_gz(sink.get(key))
 
 
 def build_day(sink: Sink, day: date, gtfs_zip: Path) -> dict[str, int]:

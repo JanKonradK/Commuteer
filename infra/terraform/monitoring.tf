@@ -116,3 +116,69 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.alert_email]
   }
 }
+
+# --- #102: bound the cost of the public bus_live URL -----------------------------------------
+
+# Normal use is a few phones polling every ~15-30 s while a bus view is open; 2,000 calls in
+# 5 minutes (~6.7/s sustained) means abuse or a client stuck in a loop.
+resource "aws_cloudwatch_metric_alarm" "bus_live_invocations" {
+  alarm_name          = "${var.project}-bus-live-invocations"
+  alarm_description   = "bus_live got more than ${var.bus_live_invocations_alarm} calls in 5 minutes: possible abuse or a runaway client (cost)."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Invocations"
+  dimensions          = { FunctionName = aws_lambda_function.bus_live.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.bus_live_invocations_alarm
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
+# Requests turned away (429): the reserved concurrency cap, or the project-wide limit, was hit.
+resource "aws_cloudwatch_metric_alarm" "bus_live_throttles" {
+  alarm_name          = "${var.project}-bus-live-throttles"
+  alarm_description   = "bus_live is being throttled: users see errors. Check traffic and the concurrency settings (docs/ops.md)."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Throttles"
+  dimensions          = { FunctionName = aws_lambda_function.bus_live.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
+# A tighter budget than `monthly` above, sized to the expected cost in docs/ops.md, so drift
+# is noticed long before the spend limit could pause the project. Optional because AWS
+# Budgets availability depends on the project's plan.
+resource "aws_budgets_budget" "expected" {
+  count = var.enable_budget_alarm ? 1 : 0
+
+  name         = "${var.project}-expected-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.expected_monthly_cost_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.alert_email]
+  }
+}

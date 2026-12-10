@@ -19,6 +19,16 @@ resource "aws_lambda_function" "bus_live" {
   timeout          = 10
   memory_size      = 512 # decoding the ~3,500-trip feed is CPU-bound; more memory = more CPU
 
+  # #102: caps how many copies of this public endpoint run at once, which bounds cost if the
+  # URL is abused (excess requests get 429). Reserving takes concurrency away from the rest
+  # of the project, and AWS refuses to leave less than 100 unreserved, so it stays unset
+  # (null = no reservation) until the quota has been checked:
+  #   aws lambda get-account-settings --region eu-north-1
+  # Set bus_live_reserved_concurrency = 10 only if
+  #   AccountLimit.ConcurrentExecutions - (already reserved elsewhere) - 10 >= 100
+  # i.e. the limit is at least 110. New projects often start at 10, where this must stay null.
+  reserved_concurrent_executions = var.bus_live_reserved_concurrency
+
   environment {
     variables = {
       DATA_BUCKET = aws_s3_bucket.data.bucket
@@ -35,7 +45,11 @@ resource "aws_lambda_function_url" "bus_live" {
   cors {
     allow_origins = ["*"]
     allow_methods = ["GET"]
-    max_age       = 3600
+    # Conditional requests (#100): the app revalidates with If-None-Match and needs to read
+    # the ETag back, which browsers hide from cross-origin scripts unless exposed.
+    allow_headers  = ["if-none-match"]
+    expose_headers = ["etag"]
+    max_age        = 3600
   }
 }
 

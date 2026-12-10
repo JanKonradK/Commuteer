@@ -71,6 +71,15 @@ data "aws_iam_policy_document" "collector" {
     ]
   }
   statement {
+    # #086: the nightly bus_history job republishes bands + segments into the versioned app
+    # data bundle and merges them into gold/app-data/manifest.json. The role is shared by all
+    # collector functions (and bus_live, which serves the bundle), so this is the narrowest
+    # prefix that works; no new function or schedule is involved.
+    sid       = "WriteAppData"
+    actions   = ["s3:PutObject", "s3:GetObject"]
+    resources = ["${aws_s3_bucket.data.arn}/gold/app-data/*"]
+  }
+  statement {
     sid       = "ListRawData"
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.data.arn]

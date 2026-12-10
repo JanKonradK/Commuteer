@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -53,6 +54,16 @@ def predict(model: Model, df: pd.DataFrame) -> np.ndarray:
     return np.asarray(model.predict_change(df) + current, dtype=float)
 
 
+def safe_margin(margin: float) -> float:
+    """Conformal margins below zero would narrow the model's own range: never ship that.
+
+    A negative margin means the raw ranges already over-cover on calibration data; that
+    can be noise in a short calibration window, so the raw range is kept instead."""
+    if margin < 0:
+        log.warning("conformal margin %.3f min is negative; clamping to 0", margin)
+    return max(0.0, float(margin))
+
+
 def evaluate(
     model: Model, train: pd.DataFrame, calib: pd.DataFrame, test: pd.DataFrame
 ) -> dict[str, float]:
@@ -63,10 +74,12 @@ def evaluate(
     y_calib = calib["target_delay_min"].to_numpy()
     y_test = test["target_delay_min"].to_numpy()
     pred_calib, pred_test = predict(model, calib), predict(model, test)
-    margin = conformal_margin(y_calib, pred_calib, TARGET_COVERAGE)
+    raw_margin = conformal_margin(y_calib, pred_calib, TARGET_COVERAGE)
+    margin = safe_margin(raw_margin)
 
     return {
         "fit_seconds": fit_s,
+        "conformal_margin_raw_min": raw_margin,
         "conformal_margin_min": margin,
         **score(y_test, pred_test).as_dict("raw_"),
         **score(y_test, apply_margin(pred_test, margin)).as_dict("test_"),
@@ -75,8 +88,10 @@ def evaluate(
 
 def breakdown(model: Model, calib: pd.DataFrame, test: pd.DataFrame, by: str) -> pd.DataFrame:
     """Calibrated test scores per group (e.g. per service type) for the report."""
-    margin = conformal_margin(
-        calib["target_delay_min"].to_numpy(), predict(model, calib), TARGET_COVERAGE
+    margin = safe_margin(
+        conformal_margin(
+            calib["target_delay_min"].to_numpy(), predict(model, calib), TARGET_COVERAGE
+        )
     )
     pred = apply_margin(predict(model, test), margin)
     rows = []
@@ -86,10 +101,26 @@ def breakdown(model: Model, calib: pd.DataFrame, test: pd.DataFrame, by: str) ->
     return pd.DataFrame(rows).sort_values("examples", ascending=False)
 
 
-def export_for_app(model: NeuralQuantile, margin: float, test: pd.DataFrame, path: Path) -> None:
-    """Write the network for the phone app, plus parity cases its tests must reproduce."""
+def export_for_app(
+    model: NeuralQuantile,
+    margin: float,
+    test: pd.DataFrame,
+    path: Path,
+    *,
+    train_rows: int = 0,
+    mae_min: float = float("nan"),
+    trained_at: datetime | None = None,
+) -> None:
+    """Write the network for the phone app, plus parity cases its tests must reproduce.
+
+    Provenance (when trained, on how many rows, test MAE) goes in the JSON too."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(model.export(margin)), encoding="utf-8")
+    exported = model.export(safe_margin(margin)) | {
+        "trained_at": (trained_at or datetime.now(UTC)).isoformat(timespec="seconds"),
+        "train_rows": int(train_rows),
+        "mae_min": None if mae_min != mae_min else round(float(mae_min), 4),  # NaN -> null
+    }
+    path.write_text(json.dumps(exported), encoding="utf-8")
     cases = test.sample(25, random_state=1)
     expected = model.predict_change(cases)
     parity = [
@@ -196,7 +227,14 @@ def main(argv: list[str] | None = None) -> None:
                 # "pickle" keeps the model loadable without a traced graph; the app uses
                 # the JSON export below instead.
                 mlflow.pytorch.log_model(model.model, name="model", serialization_format="pickle")
-                export_for_app(model, metrics["conformal_margin_min"], test, args.export)
+                export_for_app(
+                    model,
+                    metrics["conformal_margin_min"],
+                    test,
+                    args.export,
+                    train_rows=len(train),
+                    mae_min=metrics["test_mae_min"],
+                )
                 mlflow.log_artifact(str(args.export))
             results.append({"model": model.name, **metrics})
             log.info("%s: %s", model.name, {k: round(v, 3) for k, v in metrics.items()})
