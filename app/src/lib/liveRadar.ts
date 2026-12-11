@@ -94,8 +94,12 @@ export interface RouteOverlay {
   operator: string;
   color: string;
   directions: {
+    tripId: string;
     headsign: string;
     stops: ScheduledTripStop[];
+    /** Road-following polyline (user GPS track -> GTFS shape -> stop chords). */
+    line: [number, number][];
+    geometrySource: "user-gps" | "gtfs-shape" | "stops";
   }[];
 }
 
@@ -291,10 +295,21 @@ export function routeOverlay(pack: BusPack, routeName: string, color: string): R
     }
   }
 
-  const directions = [...longestByHeadsign.entries()].map(([headsign, tripId]) => ({
-    headsign,
-    stops: tripStopSchedule(pack, tripId),
-  }));
+  const directions = [...longestByHeadsign.entries()].map(([headsign, tripId]) => {
+    const stops = tripStopSchedule(pack, tripId);
+    const ts = tripShape(pack, tripId);
+    const line: [number, number][] =
+      ts && ts.shape.line.length >= 2
+        ? ts.shape.line
+        : stops.map((s) => [s.lat, s.lon] as [number, number]);
+    const geometrySource: "user-gps" | "gtfs-shape" | "stops" =
+      ts && ts.shape.line.length >= 2
+        ? ts.shape.id.startsWith("user:")
+          ? "user-gps"
+          : "gtfs-shape"
+        : "stops";
+    return { tripId, headsign, stops, line, geometrySource };
+  });
 
   return { route, operator, color, directions };
 }

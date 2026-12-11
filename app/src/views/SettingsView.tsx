@@ -12,6 +12,12 @@ import {
   setQaLogEnabled,
   subscribeQaLog,
 } from "../lib/qaLog";
+import {
+  clearRouteTracks,
+  exportRouteTracksJson,
+  listRouteTracks,
+  subscribeRouteTracks,
+} from "../lib/routeTracks";
 import { getLowFxSetting, setLowFxSetting } from "../lib/perfMode";
 import { clearPersonalStats, fitPersonalWalkSpeedMps } from "../lib/personalStats";
 import {
@@ -582,14 +588,20 @@ function LabsSection() {
 function QaDiagnosticsSection() {
   const [enabled, setEnabled] = useState(isQaLogEnabled);
   const [count, setCount] = useState(() => getQaEvents().length);
+  const [tracks, setTracks] = useState(() => listRouteTracks());
   const [status, setStatus] = useState<string | null>(null);
   const specs = collectDeviceSpecs();
 
   useEffect(() => {
-    return subscribeQaLog(() => {
+    const u1 = subscribeQaLog(() => {
       setEnabled(isQaLogEnabled());
       setCount(getQaEvents().length);
     });
+    const u2 = subscribeRouteTracks(() => setTracks(listRouteTracks()));
+    return () => {
+      u1();
+      u2();
+    };
   }, []);
 
   const copyReport = async () => {
@@ -668,6 +680,48 @@ function QaDiagnosticsSection() {
             Clear log
           </button>
         </div>
+        {tracks.length > 0 && (
+          <div style={{ display: "grid", gap: 6, marginTop: 4, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
+            <strong className="small">Refined GPS road tracks ({tracks.length})</strong>
+            {tracks.map((t) => (
+              <div key={t.key} className="small muted">
+                {t.route} · {t.headsign} — {t.tripsRecorded} trip{t.tripsRecorded === 1 ? "" : "s"} ·{" "}
+                {(t.lengthM / 1000).toFixed(2)} km · ±{t.avgAccuracyM} m
+              </div>
+            ))}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                className="small-btn"
+                onClick={async () => {
+                  const json = exportRouteTracksJson();
+                  try {
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(json);
+                      setStatus(`Copied ${tracks.length} road track(s) JSON`);
+                      return;
+                    }
+                  } catch {
+                    /* ignore */
+                  }
+                  setStatus("Clipboard unavailable");
+                }}
+              >
+                Copy road tracks JSON
+              </button>
+              <button
+                type="button"
+                className="small-btn"
+                onClick={() => {
+                  clearRouteTracks();
+                  setStatus("Cleared recorded road tracks");
+                }}
+              >
+                Clear tracks
+              </button>
+            </div>
+          </div>
+        )}
         {status && (
           <small className="muted" role="status">
             {status}

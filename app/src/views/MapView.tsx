@@ -39,6 +39,15 @@ import { haversineM } from "../lib/realWorld";
 import { FIX_FRESH_MS, isFixFresh, onResume, recoverOnResume } from "../lib/resume";
 import { logQaEvent } from "../lib/qaLog";
 import {
+  type ActiveRecordingState,
+  cancelTrackRecording,
+  finishTrackRecording,
+  getActiveRecording,
+  pushTrackFix,
+  startTrackRecording,
+  subscribeRouteTracks,
+} from "../lib/routeTracks";
+import {
   savedPlaces,
   savePlace,
   subscribeSavedPlaces,
@@ -191,10 +200,21 @@ export function MapView(props: {
   // Re-evaluated at every hour boundary (#044), not frozen at mount.
   const weather = useWeatherNow(ATHLONE[0], ATHLONE[1]);
   const [radar, setRadar] = useState<RadarSnapshot | null>(null);
+  const [shapesVersion, setShapesVersion] = useState(0);
+  const [activeRec, setActiveRec] = useState<ActiveRecordingState | null>(() => getActiveRecording());
+  const [trackNotice, setTrackNotice] = useState<string | null>(null);
   const [quickDestinations, setQuickDestinations] = useState<SavedPlace[]>(() => savedPlaces());
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   useEffect(() => subscribeSavedPlaces(() => setQuickDestinations(savedPlaces())), []);
+  useEffect(
+    () =>
+      subscribeRouteTracks(() => {
+        setActiveRec(getActiveRecording() ? { ...getActiveRecording()! } : null);
+        setShapesVersion((v) => v + 1);
+      }),
+    [],
+  );
   const [loadingRadar, setLoadingRadar] = useState(false);
   const [userFix, setUserFix] = useState<LocationFix | null>(null);
   const [prevFix, setPrevFix] = useState<LocationFix | null>(null);
@@ -272,28 +292,38 @@ export function MapView(props: {
   useEffect(() => {
     void loadPack().then(setPack);
     void loadBands().then(setBands).catch(() => setBands(null));
-    // Road geometry is lazy (#106): once loaded, the next radar poll projects onto shapes.
-    void loadShapes().catch(() => null);
-    // #087: a downloaded bundle swaps in a new pack/bands object; indexes rebuild for it.
+    // Road geometry is lazy (#106): once loaded, redraw overlays and project buses onto real roads.
+    void loadShapes()
+      .then(() => setShapesVersion((v) => v + 1))
+      .catch(() => null);
+    // One cached station list per week (#036), not a fetch per mount.
+    void stationsCached().then((s) => { if (s.length) setStations(s); });
+    // #087: a downloaded bundle swaps in a new pack/bands/shapes object; indexes rebuild for it.
     return subscribeDataBundle((changed) => {
       if (changed.includes("pack")) void loadPack().then(setPack);
       if (changed.includes("bands")) void loadBands().then(setBands).catch(() => undefined);
+      if (changed.includes("shapes")) void loadShapes().then(() => setShapesVersion((v) => v + 1)).catch(() => undefined);
     });
-    // One cached station list per week (#036), not a fetch per mount.
-    void stationsCached().then((s) => { if (s.length) setStations(s); });
   }, []);
 
-  // Poll phone GPS regularly (faster when riding a bus so phone GPS acts as live tracker!).
+  // Poll phone GPS regularly (4s when recording a road track, 10s when riding, 45s idle).
   useEffect(() => {
     let alive = true;
     const pollGps = () => {
       if (document.visibilityState === "hidden" || !activeRef.current) return;
-      void locate().then((fix) => { if (alive) setUserFix(fix); }).catch(() => undefined);
+      void locate().then((fix) => {
+        if (!alive) return;
+        setUserFix(fix);
+        if (getActiveRecording()) {
+          pushTrackFix({ lat: fix.latitude, lon: fix.longitude, accuracy: fix.accuracy, t: fix.timestamp });
+        }
+      }).catch(() => undefined);
     };
     pollGps();
-    const id = setInterval(pollGps, onBoardTripId ? 10_000 : 45_000);
+    const intervalMs = activeRec ? 4_000 : onBoardTripId ? 10_000 : 45_000;
+    const id = setInterval(pollGps, intervalMs);
     return () => { alive = false; clearInterval(id); };
-  }, [onBoardTripId]);
+  }, [onBoardTripId, Boolean(activeRec)]);
 
   // The previous fix, for direction checks in bus detection (#061).
   const lastFixRef = useRef<LocationFix | null>(null);
@@ -395,8 +425,8 @@ export function MapView(props: {
   }, [props.launchIntent, props.onConsumeIntent]);
 
   // Compute A1 & A2 route geometry overlays once pack loads.
-  const a1Overlay = useMemo(() => (pack ? routeOverlay(pack, "A1", "#38bdf8") : null), [pack]);
-  const a2Overlay = useMemo(() => (pack ? routeOverlay(pack, "A2", "#34d399") : null), [pack]);
+  const a1Overlay = useMemo(() => (pack ? routeOverlay(pack, "A1", "#38D6F5") : null), [pack, shapesVersion]);
+  const a2Overlay = useMemo(() => (pack ? routeOverlay(pack, "A2", "#8FA2FF") : null), [pack, shapesVersion]);
 
   // Active On-Board Bus + full real-time co-pilot analysis! The last known version is kept
   // when a snapshot lacks the trip (#066): GPS loss must not end the ride.
@@ -706,14 +736,25 @@ export function MapView(props: {
     const drawOverlay = (ov: ReturnType<typeof routeOverlay>, enabled: boolean) => {
       if (!ov || !enabled) return;
       const m = mapRef.current;
-      // Every direction (#068); the second and later ones 3 px to the side and lighter.
+      // Every direction (#068); real road-following polyline (user GPS track -> GTFS shape -> stops).
       ov.directions.forEach((dir, dirIdx) => {
-      const raw = dir.stops.map((s) => [s.lat, s.lon] as [number, number]);
+      const raw = dir.line.length >= 2 ? dir.line : dir.stops.map((s) => [s.lat, s.lon] as [number, number]);
       const pts = dirIdx > 0 && m ? offsetLatLngs(m, L, raw, 3) : raw;
+      // Dark obsidian road casing underneath for crisp contrast on CARTO dark tiles.
+      L.polyline(pts, {
+        color: "#0B0B10",
+        weight: dirIdx > 0 ? 6 : 7,
+        opacity: dirIdx > 0 ? 0.55 : 0.82,
+        lineCap: "round",
+        lineJoin: "round",
+        interactive: false,
+      }).addTo(group);
       L.polyline(pts, {
         color: ov.color,
-        weight: dirIdx > 0 ? 3 : 4,
-        opacity: dirIdx > 0 ? 0.32 : 0.55,
+        weight: dirIdx > 0 ? 3.5 : 4.5,
+        opacity: dirIdx > 0 ? 0.65 : 0.92,
+        lineCap: "round",
+        lineJoin: "round",
         interactive: false,
       }).addTo(group);
 
@@ -750,7 +791,22 @@ export function MapView(props: {
 
     drawOverlay(a1Overlay, layers.a1);
     drawOverlay(a2Overlay, layers.a2);
-  }, [mapReady, a1Overlay, a2Overlay, layers.a1, layers.a2, zoom]);
+
+    // Live GPS road-track recording breadcrumb trail (orchid dashed).
+    if (activeRec && activeRec.points.length >= 2) {
+      L.polyline(
+        activeRec.points.map((p) => [p.lat, p.lon] as [number, number]),
+        {
+          color: "#C77DFF",
+          weight: 5,
+          opacity: 0.95,
+          dashArray: "8 6",
+          lineCap: "round",
+          interactive: false,
+        },
+      ).addTo(group);
+    }
+  }, [mapReady, a1Overlay, a2Overlay, layers.a1, layers.a2, zoom, activeRec]);
 
   // Draw live traffic & high-congestion zones.
   useEffect(() => {
@@ -1383,10 +1439,52 @@ export function MapView(props: {
       )}
 
       {/* Bottom Context Sheet */}
-      <div className={`map-sheet${sheetMinimized ? " min" : ""}`}>
+      <div className={`map-sheet glass${sheetMinimized ? " min" : ""}`}>
         <button className="sheet-handle" onClick={() => setSheetMinimized((v) => !v)} aria-label="Toggle map drawer">
           <span />
         </button>
+
+        {activeRec && (
+          <div className="record-bar" role="status">
+            <span className="live-dot" />
+            <div className="record-meta">
+              <strong>Recording {activeRec.route} road</strong>
+              <small className="muted">
+                {activeRec.points.length} pts · {(activeRec.lengthM / 1000).toFixed(2)} km
+                {activeRec.lastAccuracyM != null ? ` · ±${Math.round(activeRec.lastAccuracyM)} m` : ""}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="chip good"
+              onClick={() => {
+                const saved = finishTrackRecording();
+                if (saved) {
+                  logQaEvent("map", "road_track_saved", {
+                    route: saved.route,
+                    trips: saved.tripsRecorded,
+                    pts: saved.pointCount,
+                    lenM: saved.lengthM,
+                  });
+                  setTrackNotice(`Saved ${saved.route} road (${saved.tripsRecorded} trip${saved.tripsRecorded === 1 ? "" : "s"}, ${(saved.lengthM / 1000).toFixed(2)} km)`);
+                } else {
+                  setTrackNotice("Track too short to save (need at least 200 m and 8 GPS points)");
+                }
+                setTimeout(() => setTrackNotice(null), 4000);
+              }}
+            >
+              Save road
+            </button>
+            <button type="button" className="chip" onClick={() => cancelTrackRecording()}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {trackNotice && (
+          <div className="small muted" role="status" style={{ padding: "4px 2px 8px" }}>
+            {trackNotice}
+          </div>
+        )}
 
         {/* MODE 1: "I AM ON THIS BUS" ACTIVE RIDE CO-PILOT */}
         {onBoardAnalysis ? (
@@ -1414,9 +1512,23 @@ export function MapView(props: {
                   )}
                 </div>
               </div>
-              <button className="chip bad" onClick={endRide}>
-                Exit
-              </button>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {!activeRec && (
+                  <button
+                    type="button"
+                    className="chip accent"
+                    onClick={() => {
+                      startTrackRecording(onBoardAnalysis.bus.route, onBoardAnalysis.bus.headsign);
+                      logQaEvent("map", "road_track_start", { route: onBoardAnalysis.bus.route });
+                    }}
+                  >
+                    Record road
+                  </button>
+                )}
+                <button className="chip bad" onClick={endRide}>
+                  Exit
+                </button>
+              </div>
             </div>
 
             {!follow && (
@@ -1750,11 +1862,30 @@ export function MapView(props: {
               </button>
             </div>
             {!sheetMinimized && (
-              <RouteExplorer
-                pack={pack}
-                buses={radar?.buses ?? []}
-                onStop={(group) => setSelection({ kind: "stop", group })}
-              />
+              <>
+                <div className="quick-dest-save" style={{ marginBottom: 8 }}>
+                  {(["A1", "A2"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      className={`chip ${activeRec?.route === r ? "good" : "accent"}`}
+                      disabled={Boolean(activeRec)}
+                      onClick={() => {
+                        startTrackRecording(r, "Loop");
+                        logQaEvent("map", "road_track_start", { route: r });
+                      }}
+                    >
+                      <Icon name="target" size={13} />
+                      <span>Record {r} road trip</span>
+                    </button>
+                  ))}
+                </div>
+                <RouteExplorer
+                  pack={pack}
+                  buses={radar?.buses ?? []}
+                  onStop={(group) => setSelection({ kind: "stop", group })}
+                />
+              </>
             )}
           </div>
         ) : selection?.kind === "pin" ? (

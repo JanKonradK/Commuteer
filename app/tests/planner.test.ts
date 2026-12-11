@@ -163,7 +163,7 @@ describe("#053 rail from other stations and into Athlone", () => {
     const list = await planMultiModalJourney({
       from: place("Mullingar", mullingar.lat + 0.001, mullingar.lon),
       to: place("Athlone", athlone.lat, athlone.lon),
-      pack: miniPack, liveBuses: [], traffic: [], now: new Date(2026, 9, 27, 5, 0),
+      pack: miniPack, liveBuses: [], traffic: [], now: new Date(2026, 9, 27, 5, 0), useRaptor: false,
     });
     expect(board).toHaveBeenCalledWith("MLGAR", 90);
     const train = list.flatMap((j) => j.legs).find((l) => l.kind === "train")!;
@@ -213,7 +213,7 @@ describe("#056 each bus leg built once per plan", () => {
     const stats = { busLegsBuilt: [] as string[] };
     await planMultiModalJourney({
       from: stopPlace(STOP.monksland), to: stopPlace(STOP.ballymahon), pack: miniPack, liveBuses: [], traffic: [],
-      now: new Date(2026, 9, 27, 7, 0), stats,
+      now: new Date(2026, 9, 27, 7, 0), stats, useRaptor: false,
     });
     expect(stats.busLegsBuilt.length).toBeGreaterThan(0);
     expect(new Set(stats.busLegsBuilt).size).toBe(stats.busLegsBuilt.length);

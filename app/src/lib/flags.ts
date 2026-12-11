@@ -19,14 +19,22 @@ export const FLAG_LABELS: Record<FlagName, string> = {
 };
 
 const KEY = "flags";
-const DEFAULTS: Flags = Object.fromEntries(FLAG_NAMES.map((n) => [n, false])) as Flags;
+const DEFAULTS: Flags = {
+  raptor: true,
+  glass: true,
+  island: true,
+  rideFgsLocation: true,
+  liveUpdates: true,
+  cartoTiles: true,
+  dataBundle: false,
+};
 const listeners = new Set<() => void>();
 let snapshot: Flags | null = null;
 
 function read(): Flags {
   const stored = load<Partial<Record<string, unknown>>>(KEY, {});
   const out = { ...DEFAULTS };
-  for (const n of FLAG_NAMES) if (stored && stored[n] === true) out[n] = true;
+  for (const n of FLAG_NAMES) if (stored && typeof stored[n] === "boolean") out[n] = stored[n] as boolean;
   return out;
 }
 
@@ -47,7 +55,7 @@ function emit(next: Flags) {
 
 export function setFlag(name: FlagName, value: boolean): void {
   const next = { ...getAllFlags(), [name]: value };
-  const overrides = Object.fromEntries(FLAG_NAMES.filter((n) => next[n]).map((n) => [n, true]));
+  const overrides = Object.fromEntries(FLAG_NAMES.filter((n) => next[n] !== DEFAULTS[n]).map((n) => [n, next[n]]));
   save(KEY, overrides);
   emit(next);
 }

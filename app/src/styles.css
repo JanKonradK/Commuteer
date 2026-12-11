@@ -1114,3 +1114,44 @@ html.lowfx .locating-pulse {
   margin-top: 6px;
 }
 .quick-dest-save .chip { cursor: pointer; }
+
+/* Road-track GPS recording bar & refined map chrome */
+.record-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--orchid) 14%, var(--charcoal));
+  border: 1px solid color-mix(in srgb, var(--orchid) 40%, transparent);
+}
+.record-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.record-meta strong {
+  font-size: 0.85rem;
+  color: var(--fg);
+}
+.map-sheet.glass {
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+}
+.map-pills .pill {
+  border-radius: 999px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.map-pills .pill.a1.on {
+  background: color-mix(in srgb, var(--route-a1) 20%, var(--charcoal));
+  border-color: var(--route-a1);
+  color: var(--route-a1);
+}
+.map-pills .pill.a2.on {
+  background: color-mix(in srgb, var(--route-a2) 20%, var(--charcoal));
+  border-color: var(--route-a2);
+  color: var(--route-a2);
+}

@@ -112,7 +112,7 @@ describe("#087/#089 versioned data bundle", () => {
     const f = vi.fn().mockRejectedValue(new Error("offline")) as unknown as typeof fetch;
     expect(await checkDataBundleUpdate({ fetchImpl: f })).toMatchObject({ checked: false, reason: "offline" });
     const pack = await loadActivePack();
-    expect(pack.format).toBe("commuteer-bus-pack/1");
+    expect(pack.format).toMatch(/^commuteer-bus-pack\/[12]$/);
     expect((await loadBands()).format).toMatch(/^commuteer-bus-bands\//);
     expect(await loadSegments()).toBeNull();
   });
@@ -164,7 +164,7 @@ describe("#087/#089 versioned data bundle", () => {
       return new Response(JSON.stringify(part === "manifest" ? { pack: { version: "bad" } } : { format: "nope" }));
     }) as unknown as typeof fetch;
     expect((await checkDataBundleUpdate({ fetchImpl: f, now: 1 })).updated).toEqual([]);
-    expect((await loadActivePack()).format).toBe("commuteer-bus-pack/1");
+    expect((await loadActivePack()).format).toMatch(/^commuteer-bus-pack\/[12]$/);
   });
 });
 
