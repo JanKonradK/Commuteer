@@ -8,6 +8,7 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
+# Only `poller_silent` also mails when it is over: the rest would double the mail for nothing.
 locals {
   alarm_actions = [aws_sns_topic.alerts.arn]
   poller_name   = aws_lambda_function.collector["poller"].function_name
@@ -44,7 +45,6 @@ resource "aws_cloudwatch_metric_alarm" "poller_errors" {
   threshold           = 3
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
-  ok_actions          = local.alarm_actions
 }
 
 # One feed keeps failing while others work (e.g. NTA key expired, Irish Rail down).
@@ -63,17 +63,16 @@ resource "aws_cloudwatch_log_metric_filter" "poll_errors" {
 
 resource "aws_cloudwatch_metric_alarm" "feed_failing" {
   alarm_name          = "${var.project}-feed-failing"
-  alarm_description   = "A realtime feed has failed 15+ times in 15 minutes."
+  alarm_description   = "A realtime feed has kept failing for 30 minutes."
   namespace           = var.project
   metric_name         = "PollErrors"
   statistic           = "Sum"
   period              = 900
-  evaluation_periods  = 1
+  evaluation_periods  = 2
   comparison_operator = "GreaterThanOrEqualToThreshold"
-  threshold           = 15
+  threshold           = 10
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
-  ok_actions          = local.alarm_actions
 }
 
 resource "aws_cloudwatch_metric_alarm" "nightly_job_failed" {
@@ -134,24 +133,23 @@ resource "aws_cloudwatch_metric_alarm" "bus_live_invocations" {
   threshold           = var.bus_live_invocations_alarm
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
-  ok_actions          = local.alarm_actions
 }
 
-# Requests turned away (429): the reserved concurrency cap, or the project-wide limit, was hit.
+# Requests turned away (429): the reserved concurrency cap, or the project-wide limit (10), was
+# hit. A burst is harmless, as the app asks again, so only an hour of it is worth an email.
 resource "aws_cloudwatch_metric_alarm" "bus_live_throttles" {
   alarm_name          = "${var.project}-bus-live-throttles"
-  alarm_description   = "bus_live is being throttled: users see errors. Check traffic and the concurrency settings (docs/ops.md)."
+  alarm_description   = "bus_live has been turning requests away for an hour: phones show no live buses. Check traffic and the concurrency settings (docs/ops.md)."
   namespace           = "AWS/Lambda"
   metric_name         = "Throttles"
   dimensions          = { FunctionName = aws_lambda_function.bus_live.function_name }
   statistic           = "Sum"
-  period              = 300
-  evaluation_periods  = 1
+  period              = 900
+  evaluation_periods  = 4
   comparison_operator = "GreaterThanThreshold"
-  threshold           = 0
+  threshold           = 20
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
-  ok_actions          = local.alarm_actions
 }
 
 # A tighter budget than `monthly` above, sized to the expected cost in docs/ops.md, so drift

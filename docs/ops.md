@@ -81,7 +81,7 @@ AccountLimit.ConcurrentExecutions − (concurrency already reserved by other fun
 i.e. the limit is at least 110 with nothing else reserved. New projects often start with a
 limit of 10: leave the variable `null` (no reservation) and rely on the
 `commuteer-bus-live-invocations` (> 2,000 calls / 5 min) and
-`commuteer-bus-live-throttles` (> 0) alarms. Throttled requests get HTTP 429, so the app
+`commuteer-bus-live-throttles` (over 20 per 15 min for an hour) alarms. Throttled requests get HTTP 429, so the app
 shows timetable times without live data until the load drops.
 
 ## Spend-limit pause runbook

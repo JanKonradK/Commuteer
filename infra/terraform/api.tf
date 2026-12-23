@@ -66,5 +66,4 @@ resource "aws_cloudwatch_metric_alarm" "bus_live_errors" {
   threshold           = 5
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
-  ok_actions          = local.alarm_actions
 }
