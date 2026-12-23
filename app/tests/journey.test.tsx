@@ -2,10 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Geolocation } from "@capacitor/geolocation";
 import { Capacitor } from "@capacitor/core";
 import { type BusPack } from "../src/lib/buses";
-import { type Commute, type LegTrip, planCommute } from "../src/lib/commute";
-import { currentJourney, distanceM, followPhoneLocation, isChosen, journeyAnchors, localDay, locate, nearbyPlaces, routeKey, saveJourney } from "../src/lib/journey";
+import { type Commute, type LegTrip, planCommute, reverse } from "../src/lib/commute";
+import { currentJourney, distanceM, followedBack, followPhoneLocation, isChosen, journeyAnchors, localDay, locate, nearbyPlaces, routeKey, saveJourney } from "../src/lib/journey";
 import { parseRows, type Shuttle } from "../src/lib/shuttles";
-import { ConnectionCard } from "../src/views/CommuteView";
+import { ConnectionCard } from "../src/views/HomeRoutes";
 
 vi.mock("@capacitor/geolocation", () => ({ Geolocation: {
   checkPermissions: vi.fn(), requestPermissions: vi.fn(), getCurrentPosition: vi.fn(),
@@ -47,6 +47,16 @@ it("keeps the selected departed shuttle and catches the 21:49 delayed bus", asyn
   expect(withoutDelay.connections[0].overnight).toBe(true);
 });
 
+it("keeps following a trip while you look at the way back, until it is over", () => {
+  const chosen = { first, second: null, spareMin: null };
+  saveJourney({ route: routeKey(commute), day: localDay(now), stage: "start", chosen });
+  const back = reverse(commute);
+  expect(currentJourney(back, now).chosen).toBeUndefined();
+  expect(followedBack(back, now)?.chosen).toEqual(chosen);
+  expect(followedBack(commute, now)).toBeNull();
+  expect(followedBack(back, new Date(2026, 9, 28, 22, 20))).toBeNull(); // it arrived at 21:40
+});
+
 it("still catches a bus arriving at 21:47 when the transfer is ready at 21:47", async () => {
   feed(360);
   const plan = await planCommute(commute, pack, [shuttle], now, 4, { stage: "first", first: { ...first, arriveS: 1302 * 60 } });
@@ -71,6 +81,14 @@ it("at the bus stop needs no walk and includes delays after the timetable depart
   expect(plan.connections[0].spareMin).toBe(4);
 });
 
+it("leaves out a night's wait at the change when a morning shuttle works", async () => {
+  feed();
+  const early = { ...shuttle, rows: parseRows("06:00 Yard\n06:15 Pickup *\n22:30 Yard\n22:45 Pickup *") };
+  const plan = await planCommute(commute, pack, [early], now);
+  expect(plan.connections.length).toBeGreaterThan(0);
+  expect(plan.connections.every((c) => !c.overnight && c.first.departS >= 86_400)).toBe(true);
+});
+
 it("does not offer an already-departed shuttle to someone still at the start", async () => {
   feed();
   const plan = await planCommute(commute, pack, [shuttle], now);
@@ -78,10 +96,9 @@ it("does not offer an already-departed shuttle to someone still at the start", a
   expect(c.first.departS).toBe(1350 * 60);
   expect(c.overnight).toBe(true);
   const html = renderToStaticMarkup(<ConnectionCard c={c} walkMin={5} places={["Yard", "Pickup", "Town", "Station"]}
-    now={now.getTime()} pack={pack} stale={false} fastest open onToggle={() => {}} />);
-  expect(html).toContain('card bad');
-  expect(html).toContain('chip bad">Tomorrow');
-  expect(html).toContain("<small>Tomorrow</small>");
+    now={now.getTime()} pack={pack} stale={false} picked open onPick={() => {}} onToggle={() => {}} />);
+  expect(html).toContain('card route-card bad');
+  expect(html).toContain("Next ride is tomorrow");
   expect(html).not.toContain("Earliest arrival");
   expect(html).not.toContain("567 min to spare");
 });

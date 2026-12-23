@@ -52,15 +52,18 @@ No public source keeps a record of how late Irish trains and buses actually run,
 |---|---|---|---|
 | Train positions | Irish Rail realtime API (no key) | every 30 s | every running train, where it is, how late |
 | Train movements | Irish Rail realtime API | nightly | scheduled **and actual** times at every stop: exact delay data |
-| Bus trip updates | Transport for Ireland GTFS-Realtime (free key) | every 30 s | predicted delays for Bus Éireann and other operators |
-| Vehicle positions | Transport for Ireland GTFS-Realtime | every 30 s | where every bus is |
+| Bus trip updates | Transport for Ireland GTFS-Realtime (free key) | every 60 s | predicted delays for Bus Éireann and other operators |
+| Vehicle positions | Transport for Ireland GTFS-Realtime | every 60 s | where every bus is |
 | Timetable | Transport for Ireland GTFS (national) | daily, kept when it changes | the schedule each delay is measured against |
 
 ```
 EventBridge Scheduler (Europe/Dublin)
   ├─ every minute ─► Lambda: poller ──────────┐
   ├─ 02:30 nightly ─► Lambda: rail_movements ─┼─► S3  bronze/<source>/date=YYYY-MM-DD/...
-  └─ 05:00 daily ──► Lambda: gtfs_snapshot ───┘       (raw, gzipped, partitioned by date)
+  ├─ 05:00 daily ──► Lambda: gtfs_snapshot ───┘       (raw, gzipped, partitioned by date)
+  ├─ 05:30 daily ──► Lambda: app_timetable ──► S3  gold/    (the app's bus and train timetables)
+  ├─ 06:00 nightly ─► Lambda: bus_history ────► S3  silver/  (actual bus times, scored predictions)
+  └─ 07:00 nightly ─► Lambda: app_data ───────► S3  gold/    (arrival ranges, segment times)
 
 SSM Parameter Store ─► API key (never in code, git or Terraform state)
 CloudWatch ─► alarms (collector silent, feed failing, nightly job failed) ─► SNS email
@@ -123,7 +126,7 @@ Pick your commute (for example Athlone → Dublin Heuston). Each train shows **d
 
 ### Buses, shuttles and commutes
 
-- **🚌 Buses.** `commuteer-buses pack` cuts the 200 MB national timetable down to the Midlands: stops within 40 km of Athlone, 58 routes, 5,027 trips, with each trip's running days resolved over 120 days. That's 1.4 MB (129 KB gzipped), bundled in the app so it works offline.
+- **🚌 Buses.** `commuteer-buses pack` cuts the 200 MB national timetable down to the Midlands: every bus calling within 40 km of Athlone, with all its stops (61 routes, 7,788 trips), with each trip's running days resolved over 120 days. A second file holds every Irish Rail train (152 stations, 3,936 trains). About 450 KB gzipped with the road shapes, bundled in the app so it works offline and refreshed daily. **All routes** and **All lines** list everything, stop by stop.
 - **Live bus delays.** A Lambda function URL (`bus_live`) returns delays for the trips a phone asks about. It reads the snapshot the collector already saved, so phones never see the Transport for Ireland key and TFI gets no extra traffic. It decodes the GTFS-Realtime protobuf with a small standard-library decoder, which is tested against Google's official bindings on 3,565 real trips. Responses take about 160 ms.
 - **🚐 Your own timetables.** Paste times as plain text (`07:45 Inny Kayak Club`, with `*` for drop-off only); they're stored on the phone. Private timetables, like an employer's staff shuttle, go in `app/src/local/*.shuttles.json`. That folder is git-ignored and built into your own APK only.
 - **⭐ Commutes.** Two legs with a walk between them (e.g. bus 466 Athlone → Ballymahon, walk, shuttle → work). Each option shows **Leave / Arrive** with a countdown, plain-language chips ("2 min to spare", "On time", "Timetable only"), and a step-by-step timeline: time, place, and what you do next. The next trip opens by default; later ones expand on tap. Live bus delays feed the connection. When several first legs reach the same second leg, only the latest is shown (least waiting), and shuttle runs end at shift changes. ⇄ reverses it for the trip home.
@@ -131,13 +134,14 @@ Pick your commute (for example Athlone → Dublin Heuston). Each train shows **d
 
 ## 4. Bus delay model
 
-TFI's live bus estimates are decent near the start of a route but drift further out, and on some routes (e.g. 466) a plain timetable beats them. A bus model needs **actual** times, which no feed publishes, so Commuteer reconstructs them:
+TFI's live bus estimates are decent near the start of a route but drift further out. A bus model needs **actual** times, which no feed publishes, so Commuteer reconstructs them:
 
 - **Actual stop times from GPS** (`commuteer.buses.history`). Every Bus Éireann vehicle reports its position each minute. For each trip, each stop is projected onto the path between consecutive GPS fixes, in route order, and the passage time is interpolated at the closest approach. Stops the bus never came within 300 m of stay unknown. One morning (85 minutes) gave **59,656 actual stop times across 2,797 trips**. The vehicle decoder is tested against Google's bindings, and stop matching on synthetic and out-and-back routes.
-- **Scoring TFI** (1.57 M live predictions, same morning). Average error is 1.4 min ten minutes ahead, rising to 4.1 min 40–90 minutes ahead, which is barely better than the timetable (4.1). On route 466 the timetable (1.57 min) beat TFI (2.10).
-- **Model.** The train model's classes (PyTorch quantile network, gradient boosting, conformal calibration, MLflow), now configurable by feature set, predict the **correction to TFI's estimate**. Inputs: TFI's estimate, the GPS-measured delay and its trend, timetabled minutes to the stop, time since the last stop, stops ahead, time of day, weekday, route and stop. A test guards against a leak caught during development: "minutes until arrival" uses the actual arrival, so only the *timetabled* minutes are allowed as an input.
-- **First result (one morning, split by trip, so optimistic):** TFI 2.46 min average error → gradient boosting **1.87 min (−24%)**, PyTorch network 2.16 min, with ranges calibrated to ~80% coverage and narrower than TFI's (5.3 vs 7.1 min). On route 466 alone the sample is too small to call: timetable 2.47, gradient boosting 2.55, TFI 2.90. Full table: [`reports/bus_model_results.md`](reports/bus_model_results.md).
-- **What's next.** A nightly Lambda (`bus_history`, 04:00) adds each day's actual stop times and scored predictions to S3 (`silver/`). After about a week, the split switches to *by date* (train on the past, test on the newest days). The model goes into the app only if it still beats TFI there.
+- **Scoring TFI** (same test weeks). Average error is 1.9 min five minutes ahead and 5.7 min an hour ahead. It beats the timetable at every distance.
+- **Model.** The train model's classes (PyTorch quantile network, gradient boosting, conformal calibration, MLflow), now configurable by feature set, predict the **correction to TFI's estimate**. Inputs: TFI's estimate, the GPS-measured delay and its trend, timetabled minutes to the stop, time since the last stop, stops ahead, time of day, weekday, route and stop. A test guards against a leak caught during development: "minutes until arrival" uses the actual arrival, so only the *timetabled* minutes are allowed as an input. A second leak was found in December: examples were *chosen* by the actual time to arrival, which inflated earlier scores. They are now sampled by the clock. [`reports/eta_accuracy.md`](reports/eta_accuracy.md) predates that fix.
+- **Result (53 days, tested on 6–19 December 2026, never seen in training).** Average error: TFI 3.32 min → gradient boosting 2.80 → PyTorch network **2.68 min (−19%)**. At stops in the app's region: 4.26 → **2.83 min (−34%)**, on 18,656 examples. Route 466: 3.52 → 2.80. Ranges cover 79.6% and are narrower than TFI's (7.8 vs 9.6 min). Full table: [`reports/bus_model_results.md`](reports/bus_model_results.md).
+- **What's next.** The model beats TFI on unseen days, so it can go into the app. It is not there yet. A nightly Lambda (`bus_history`, 06:00) adds each day's history to S3 (`silver/`).
+- **Rides to the second.** The app's trip recorder (Settings → Trip recorder, off by default) saves the phone's position every second while travelling, on the phone only. `commuteer-buses rides` matches each shared trip to the bus whose reported positions stayed next to the phone, and writes when it passed each stop. Tested by replaying 76 real buses from the feed as if a phone were on board, with and without an 8 s lag: the right trip was found in 151 of 152 cases.
 
 ## Development
 
@@ -146,7 +150,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Node.js.
 ```sh
 # Collector + models (Python)
 uv sync --extra ml
-uv run pytest                                    # 49 tests (AWS mocked with moto)
+uv run pytest                                    # 144 tests (AWS mocked with moto)
 uv run ruff check . && uv run mypy src tests     # lint + strict types
 
 uv run commuteer-collect poll --loop             # collect live feeds into ./data
@@ -154,13 +158,14 @@ uv run commuteer-collect backfill --days 56 --gtfs data/gtfs/GTFS_All.zip
 uv run commuteer-train                           # train, compare, log to MLflow, export app model
 uv run commuteer-buses pack --gtfs data/gtfs/GTFS_All.zip   # Midlands bus timetable for the app
 uv run commuteer-buses history --date 2026-10-28 --gtfs data/gtfs/GTFS_All.zip   # actual bus times
+uv run commuteer-buses rides --trips commuteer-trips.zip --bucket <data_bucket>  # recorded trips -> bus stop times
 uv run commuteer-buses train                     # bus models vs TFI's live estimate
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
 
 # Android app
 cd app
 npm install
-npm test                                         # 98 tests (Vitest)
+npm test                                         # 607 tests (Vitest)
 npm run dev                                      # browser preview at localhost:5173
 npm run build:android                            # signed APK + SHA256SUMS.txt (needs JDK 21, Android SDK)
 ```
@@ -191,8 +196,8 @@ aws ssm put-parameter --name /commuteer/nta_api_key --type SecureString --overwr
 ## Documentation
 
 - [Architecture](docs/architecture.md) — RAPTOR planner, α-β ETA fusion, versioned data bundle, live data provider, Android FGS ride mode, feature flags, brand pipeline, and licences.
-- [Design system](docs/design.md) — colour roles, OKLCH hue/contrast rules, obsidian glass & smoked frost materials, blur/animation budget, pan-time swap, and low-power mode.
-- [Operations & privacy](docs/ops.md) — AWS cost table (`eu-north-1`), spend-limit runbook, weekly pack refresh, CARTO tile terms, and privacy guarantees.
+- [Design system](docs/design.md) — surfaces, colour roles, type, controls, motion and map labels.
+- [Operations & privacy](docs/ops.md) — AWS cost table (`eu-north-1`), spend-limit runbook, weekly pack refresh, map tile terms, and privacy guarantees.
 - [Performance & battery](docs/perf.md) — 60 fps map verification protocol and Android Doze/ride battery budgets.
 - [Brand specification](docs/brand/commuteer-brand.md) — "The Loop" construction grid, palette tokens, and icon asset matrix.
 - [Changelog](CHANGELOG.md) — v0.6.0 summary and links to prior releases.

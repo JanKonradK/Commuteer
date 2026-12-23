@@ -19,13 +19,13 @@ Management console → Cost Explorer, filtered to the `Project = commuteer` tag.
 | Item | Volume / month | List price | After always-free allowances* |
 | --- | --- | --- | --- |
 | Poller Lambda (every minute, 256 MB, ~60 s window) | 43,800 invocations, ~657k GB-s | ~$8.80 | ~$3.40 (first 400k GB-s free) |
-| Poller S3 PUTs (3 feeds × every 30 s, only when changed, bronze + latest) | ~260k–520k PUTs | $1.30–2.60 | same |
-| Nightly jobs (`bus_history` 3 GB, `rail_movements`, `gtfs_snapshot`) | ~90 runs, ~30k GB-s | ~$0.40 | ~$0 |
+| Poller S3 PUTs (trains every 30 s, 2 bus feeds every 60 s, only when changed, bronze + latest) | up to ~350k PUTs | up to ~$1.75 | same |
+| Nightly jobs (`bus_history` and `app_data` 3 GB, `app_timetable` 3 GB, `rail_movements`, `gtfs_snapshot`) | ~150 runs, ~120k GB-s | ~$1.60 | ~$0 |
 | `bus_live` public API (512 MB, ~0.3 s) | per 100k calls: ~15k GB-s + 2 S3 GETs each | ~$0.30 per 100k calls | ~$0.10 per 100k calls |
-| App data bundle (`gold/app-data`): nightly bands/segments, weekly pack/shapes, manifest | < 200 PUTs, GETs via `bus_live` | < $0.01 | < $0.01 |
+| App data bundle (`gold/app-data`): nightly bands/segments, daily pack/shapes/rail, manifest | < 300 PUTs, GETs via `bus_live` | < $0.01 | < $0.01 |
 | S3 storage (raw snapshots grow over time) | a few GB | ~$0.05–0.25 | same |
 | CloudWatch Logs (30-day retention, `log_retention_days`) | < 0.2 GB | < $0.10 | ~$0 (5 GB free) |
-| CloudWatch alarms | 9 standard alarms | $0.90 | $0 (10 free) |
+| CloudWatch alarms | 11 standard alarms | $1.10 | $0.10 (10 free) |
 | AWS Budgets (2 cost budgets), SNS email, SSM standard parameter | — | $0 | $0 |
 
 \* AWS "always free" Lambda/CloudWatch allowances, if the project's plan includes them —
@@ -38,7 +38,8 @@ order:
 1. Lower poller memory from 256 MB to 128 MB (`local.functions.poller.memory` in
    `infra/terraform/collector.tf`). The poller is network-bound; this halves its GB-s
    (~330k, inside the 400k free allowance). Watch `Duration` after the change.
-2. Poll NTA feeds every 60 s instead of 30 s outside commute hours (halves PUTs).
+2. Poll Irish Rail every 60 s instead of 30 s. The bus feeds are already at TFI's limit of one
+   call per key every 60 s; faster polling is refused (HTTP 429).
 3. Keep `bus_live_reserved_concurrency` and the `bus-live-invocations` alarm in place so
    API abuse cannot grow the `bus_live` line unnoticed.
 
@@ -104,12 +105,19 @@ alarm fires, the app shows "offline" live data.
    also reset it on the next apply). The app keeps working from the bundled timetable.
 5. Once the limit is raised or the month rolls over, check the poller resumed
    (`poller-silent` alarm returns to OK) and that `gold/app-data/manifest.json` was
-   refreshed by the next nightly `bus_history` run.
+   refreshed by the next nightly `app_data` run.
 
 Data collected while the project was paused is lost (the poller cannot backfill realtime
 feeds); note the gap so model training can exclude those days.
 
-## Weekly pack refresh (`.github/workflows/pack.yml`)
+## Timetable refresh
+
+The `app_timetable` Lambda (05:30 Irish time) rebuilds the bus pack, route shapes and train
+timetable from the latest GTFS snapshot and publishes them. This has to be daily: TFI renumbers
+trips every few days and live times are looked up by trip ID, so an old pack quietly loses its
+live buses. If it fails, the app keeps the last published timetable.
+
+### By hand (`.github/workflows/pack.yml`)
 
 One-time setup:
 
@@ -123,8 +131,8 @@ One-time setup:
 3. Settings → Actions → General: allow GitHub Actions to create pull requests (used only
    when the bundled pack has < 45 days left).
 
-Each run builds the pack + shapes from TFI GTFS static, checks the part sizes (< 4 MB
-gzipped each, shapes ≤ 180 KB raw; shapes are coarsened from 6 m up to 40 m tolerance to
+Each run builds the pack, shapes and train timetable from TFI GTFS static, checks the part sizes (< 4 MB
+gzipped each, shapes ≤ 420 KB raw; shapes are coarsened from 6 m up to 40 m tolerance to
 fit), waits for approval, then publishes `gold/app-data/pack/<version>.json`,
 `gold/app-data/shapes/<version>.json` and merges them into `gold/app-data/manifest.json`
 (other entries, e.g. the nightly bands, are kept). Manual runs default to a dry run.
@@ -141,26 +149,38 @@ aws s3 ls  s3://<data_bucket>/gold/app-data/staging/ --recursive --region eu-nor
 aws s3 rm  s3://<data_bucket>/gold/app-data/staging/ --recursive --region eu-north-1   # only if deleting
 ```
 
-## Map tiles (CARTO)
+## Map tiles
 
-With the `cartoTiles` flag on (`app/src/lib/flags.ts`), the app's map uses CARTO basemap tiles. CARTO's free basemaps are licensed for
-**non-commercial use** only (attribution "© OpenStreetMap contributors © CARTO" must stay
-visible). If Commuteer is ever monetised (paid app, ads, or use by a business), get a CARTO
-Enterprise licence or switch to another tile provider before launch. Tiles are fetched by
-the phone directly from CARTO, so they add nothing to the AWS bill.
+The map uses OpenFreeMap's vector tiles (free, no key), with OpenStreetMap's tile servers as the fallback, both fetched by the phone (nothing on the AWS bill).
+Their [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows light use with
+visible attribution and no bulk downloading. For many users, move to a paid or self-hosted
+tile source first. CARTO's dark tiles were dropped in December 2026, when they began to require a key.
 
 ## Privacy (#340)
 
 What leaves the phone, and what does not:
 
-- **Location never leaves the device** except as the minimum a query needs: a map
-  bounding box (`?bbox=` live-bus requests for the visible area) or trip ids (`?trips=`
-  for the buses you follow). No coordinates, traces, saved places or account data are sent;
-  the live API takes no account or device id.
+- **Sent to Commuteer's own API** (`bus_live`): a map bounding box (`?bbox=`, the visible
+  area) or trip ids (`?trips=`, the buses you follow). No account or device id.
+- **Sent to third parties, by the phone directly.** Each sees the phone's IP address and:
+  - the router (`routing.openstreetmap.de`): the exact start and end of each walk in
+    the journey you select, which can be your current position or a saved place, and the stops of
+    a ride whose road is not in the timetable data;
+  - Open-Meteo (`api.open-meteo.com`): the coordinates the forecast is for;
+  - Nominatim (`nominatim.openstreetmap.org`): the text you type in the place search;
+  - OpenFreeMap (or OpenStreetMap tile servers as the fallback): the map tiles you look at.
+- **Never sent:** ride history, personal stats, shuttle timetables and the saved-places list
+  as such.
 - **Ride mode** (`LiveJourneyService`, flag `rideFgsLocation`) reads location only on the
   phone, only while a ride runs, through a foreground service started while the app is
   visible (`specialUse|location`, no background-location permission). Positions are used
   for "your stop" proximity and are not stored or sent.
+- **Trip recorder** (`TripRecorderService`, off until switched on in Settings): saves a position
+  every second while the phone moves at vehicle speed, car trips included, plus up to 15
+  minutes of walking and waiting before it, to app-private files. It asks for background
+  location so it can come back after a restart. Nothing is uploaded: files leave the phone
+  only through **Share trips**, and stay until **Delete trips**. Treat a shared zip as
+  sensitive, since it shows where you live and work.
 - **No cloud backup of personal data.** Saved places, `place-locations`, ride history and
   personal stats live in WebView localStorage / IndexedDB. `AndroidManifest.xml` sets
   `android:allowBackup="false"` and `android:dataExtractionRules="@xml/data_extraction_rules"`;

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 NTA_BASE = "https://api.nationaltransport.ie/gtfsr/v2"
-IRISH_RAIL_BASE = "http://api.irishrail.ie/realtime/realtime.asmx"
+IRISH_RAIL_BASE = "https://api.irishrail.ie/realtime/realtime.asmx"
 GTFS_STATIC_URL = "https://www.transportforireland.ie/transitData/Data/GTFS_All.zip"
 
 
@@ -26,9 +26,9 @@ def build_sources(nta_api_key: str | None) -> list[Source]:
     if nta_api_key:
         headers = {"x-api-key": nta_api_key}
         sources += [
-            # Every 30 s so the app is at most ~30 s behind the feed (TFI Live is about the
-            # same). Unchanged snapshots are not stored again, so storage does not double.
-            Source("nta_trip_updates", f"{NTA_BASE}/TripUpdates", "pb", 30, headers),
-            Source("nta_vehicles", f"{NTA_BASE}/Vehicles", "pb", 30, headers),
+            # TFI's usage policy allows each key one call every 60 s. At 30 s it refused
+            # about one poll in six (HTTP 429). Unchanged snapshots are not stored again.
+            Source("nta_trip_updates", f"{NTA_BASE}/TripUpdates", "pb", 60, headers),
+            Source("nta_vehicles", f"{NTA_BASE}/Vehicles", "pb", 60, headers),
         ]
     return sources

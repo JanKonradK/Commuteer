@@ -409,9 +409,11 @@ export function parseCurrentTrains(
     const routeLine = lines.find((l) => /\bto\b/i.test(l)) ?? lines[1] ?? "";
     const route = routeLine.replace(/^\d{2}:\d{2}\s*-\s*/, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
     const lateMatch = publicMessage.match(/\((-?\d+)\s*mins?\s*(late|early)\)/i);
-    const lateMin = lateMatch
+    const saidMin = lateMatch
       ? (lateMatch[2].toLowerCase() === "early" ? -Math.abs(Number(lateMatch[1])) : Number(lateMatch[1]))
       : null;
+    // A train waiting to start is reported as hours "early": that is its wait, not its running.
+    const lateMin = saidMin !== null && saidMin < -20 ? null : saidMin;
     const lastLocation = lines.length >= 3 ? lines[lines.length - 1] : "";
     const serviceType = trainServiceType(code, `${route}\n${publicMessage}`);
     const kin = observeTrainPosition(code, lat, lon, fetchedAtMs);

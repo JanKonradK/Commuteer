@@ -81,13 +81,13 @@ export function TimePicker({ value, onChange, now: nowProp }: TimePickerProps) {
   for (let m = 0; m < 24 * 60; m += TIME_STEP_MIN) steps.push(m);
 
   return (
-    <div className="time-picker" style={{ display: "grid", gap: 10 }}>
+    <div className="time-picker">
       <SegmentedControl label="When" options={MODES} value={value.mode} onChange={setMode} />
       {value.mode !== "now" && (
         <>
           <SegmentedControl label="Day" options={DAYS} value={day} onChange={setDay} />
           {day === "date" && (
-            <label htmlFor={`${id}-date`} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <label htmlFor={`${id}-date`} className="time-date">
               <span>Date</span>
               <input
                 id={`${id}-date`}
@@ -98,7 +98,7 @@ export function TimePicker({ value, onChange, now: nowProp }: TimePickerProps) {
               />
             </label>
           )}
-          <div className="time-step" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div className="time-step">
             <button type="button" className="icon-button" aria-label={`${TIME_STEP_MIN} minutes earlier`} onClick={() => nudge(-TIME_STEP_MIN)}>
               <span style={{ display: "inline-flex", transform: "rotate(180deg)" }}>
                 <Icon name="next" />
@@ -111,7 +111,6 @@ export function TimePicker({ value, onChange, now: nowProp }: TimePickerProps) {
               id={`${id}-time`}
               value={minutes}
               onChange={(e) => emit(value.mode, ymd, Number(e.target.value))}
-              style={{ fontVariantNumeric: "tabular-nums" }}
             >
               {steps.map((m) => (
                 <option key={m} value={m}>

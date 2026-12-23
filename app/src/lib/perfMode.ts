@@ -1,19 +1,18 @@
 // Measured low-power mode (#252) and reduced-data mode (#304).
 //
 // `html.lowfx` is on when ANY of these holds:
-//   - the Settings toggle ("Low-power effects");
-//   - the OS asks for `prefers-reduced-transparency: reduce`;
-//   - Save-Data (`navigator.connection.saveData`);
+//   - the Settings toggle ("Save battery on the map");
 //   - the frame-time probe failed on this app version (`perf-tier` = "lowfx").
-// lowfx means: no backdrop-filter, static halos, flattened shadows, no `@2x` tiles
+// lowfx means: no panel or row animation, flattened shadows, no `@2x` tiles
 // (styles.css and map/tiles.ts read the class).
 //
-// The probe samples 3 s of rAF deltas only while glass is actually on screen and the map is
-// NOT panning (#251 already swaps blur for a solid tint during a pan, so pan frames say
-// nothing about glass cost). Callers open a window on the first marker glide after a radar
-// load and on the first sheet drag. p90 > 24 ms -> lowfx. If no full sample is collected within
-// 60 s, glass stays on and nothing is persisted, so the next launch probes again. The result
-// is stored with the app version and re-probed after an update.
+// Not reasons for it: `prefers-reduced-transparency` (nothing here is see-through) and Save-Data,
+// which is about the network. Both used to switch every animation off.
+//
+// The probe samples 3 s of rAF deltas while the map is NOT panning. Callers open a window on
+// the first marker glide after a radar load and on the first panel drag. p90 > 24 ms -> lowfx.
+// If no full sample is collected within 60 s nothing is persisted, so the next launch probes
+// again. The result is stored with the app version and re-probed after an update.
 
 import { load, save } from "./storage";
 
@@ -60,16 +59,6 @@ export function isSaveData(): boolean {
 export function isOnWifi(): boolean {
   const t = connection()?.type;
   return t === "wifi" || t === "ethernet";
-}
-
-const TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
-
-export function prefersReducedTransparency(): boolean {
-  try {
-    return typeof window !== "undefined" && !!window.matchMedia?.(TRANSPARENCY_QUERY).matches;
-  } catch {
-    return false;
-  }
 }
 
 // ---- Reduced-data policy (#304) -------------------------------------------------------------
@@ -124,14 +113,12 @@ export function setLowFxSetting(on: boolean): void {
   applyPerfMode();
 }
 
-export type LowFxReason = "setting" | "reduced-transparency" | "save-data" | "probe";
+export type LowFxReason = "setting" | "probe";
 
-/** Why lowfx is on (empty = glass on). */
+/** Why lowfx is on (empty = full effects). */
 export function lowFxReasons(version = CURRENT_VERSION): LowFxReason[] {
   const out: LowFxReason[] = [];
   if (getLowFxSetting()) out.push("setting");
-  if (prefersReducedTransparency()) out.push("reduced-transparency");
-  if (isSaveData()) out.push("save-data");
   if (currentTier(version) === "lowfx") out.push("probe");
   return out;
 }
@@ -250,7 +237,7 @@ export function createFrameProbe(opts: FrameProbeOptions = {}): FrameProbe {
     opts.onResult?.(result);
   };
 
-  // No complete sample in 60 s: keep glass on, persist nothing, re-probe next launch.
+  // No complete sample in 60 s: persist nothing, re-probe next launch.
   const fallback = setTimeout(() => {
     if (status === "idle" || status === "sampling") {
       finish({ status: "deferred", tier: null, p90: null, samples: samples.length });
@@ -298,31 +285,16 @@ export function createFrameProbe(opts: FrameProbeOptions = {}): FrameProbe {
 let activeProbe: FrameProbe | null = null;
 
 /**
- * Apply lowfx now, follow OS/network changes, and start a probe when this version has no
- * verdict. Returns the probe (null when none is needed) and a cleanup.
+ * Apply lowfx now, and start a probe when this version has no verdict. Returns the probe (null when none is needed) and a cleanup.
  */
 export function initPerfMode(version = CURRENT_VERSION): { probe: FrameProbe | null; dispose: () => void } {
   applyPerfMode(version);
-  const cleanups: (() => void)[] = [];
-  if (typeof window !== "undefined" && window.matchMedia) {
-    const mql = window.matchMedia(TRANSPARENCY_QUERY);
-    const onChange = () => applyPerfMode(version);
-    mql.addEventListener?.("change", onChange);
-    cleanups.push(() => mql.removeEventListener?.("change", onChange));
-  }
-  const conn = connection();
-  if (conn?.addEventListener) {
-    const onConn = () => applyPerfMode(version);
-    conn.addEventListener("change", onConn);
-    cleanups.push(() => conn.removeEventListener?.("change", onConn));
-  }
   activeProbe?.dispose();
   activeProbe = needsProbe(version) ? createFrameProbe({ version }) : null;
   const probe = activeProbe;
   return {
     probe,
     dispose: () => {
-      cleanups.forEach((fn) => fn());
       probe?.dispose();
       if (activeProbe === probe) activeProbe = null;
     },

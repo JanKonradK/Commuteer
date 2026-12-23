@@ -1,17 +1,17 @@
 {
   "colors": {
-    "obsidian": "#0B0B10",
-    "charcoal": "#121219",
-    "tileTop": "#15121F",
+    "obsidian": "#0C1018",
+    "charcoal": "#1A2230",
+    "tileTop": "#26314A",
     "routeA1": "#38D6F5",
     "routeA2": "#8FA2FF",
     "routeRail": "#B8C4D6",
     "orchid": "#C77DFF",
     "ultraviolet": "#7B5CFF",
-    "good": "#46C795",
-    "warn": "#F0A83C",
-    "bad": "#FF5A48",
-    "fg": "#F4F4F6",
+    "good": "#1F9D63",
+    "warn": "#D98218",
+    "bad": "#DB4448",
+    "fg": "#F1F4F9",
     "mono": "#FFFFFF"
   }
 }

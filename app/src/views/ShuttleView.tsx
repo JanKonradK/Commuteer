@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { DepartureRow } from "../components/DepartureRow";
 import { load, save } from "../lib/storage";
 import { busiestPair, parseRows, rowsToText, type Shuttle, shuttleStore, shuttleTrips, stopsOf } from "../lib/shuttles";
-import { RouteBar, RouteSelect, Times, secondsSinceMidnight, useNow } from "../ui";
+import { RouteBar, RouteSelect, secondsSinceMidnight, useNow } from "../ui";
 
 const DAYS = ["M", "T", "W", "T", "F", "S", "S"];
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -117,10 +118,15 @@ export function ShuttleView(props: { shuttles: Shuttle[]; onOpenSettings: () => 
   const now = useNow();
   const minute = Math.floor(now / 60_000);
   const trips = useMemo(() => {
-    if (!shuttle || !from || !to) return [];
+    if (!shuttle || !from || !to) return { today: [], tomorrow: [] };
     const date = new Date(minute * 60_000);
-    const nowS = (date.getHours() * 60 + date.getMinutes()) * 60;
-    return shuttleTrips(shuttle, from, to, date, nowS - 60).slice(0, 8);
+    const nowS = secondsSinceMidnight(date);
+    const next = new Date(date);
+    next.setDate(next.getDate() + 1);
+    return {
+      today: shuttleTrips(shuttle, from, to, date, nowS - 60).slice(0, 8),
+      tomorrow: shuttleTrips(shuttle, from, to, next, 0).slice(0, 8),
+    };
   }, [shuttle, from, to, minute]);
 
   const choose = (patch: Partial<typeof selected>) => {
@@ -162,12 +168,14 @@ export function ShuttleView(props: { shuttles: Shuttle[]; onOpenSettings: () => 
         <span>{shuttle.name || "Shuttle"}</span>
         <button className="link" onClick={props.onOpenSettings}>Edit</button>
       </div>
-      {trips.length === 0 && <p className="notice">No more shuttles today</p>}
-      <ul>
-        {trips.map((t) => (
-          <li key={t.departS} className="card none">
-            <Times departS={t.departS} arriveS={t.arriveS} scheduledDepartS={t.departS} scheduledArriveS={t.arriveS} nowS={secondsSinceMidnight(new Date(now))} />
-          </li>
+      {trips.today.length + trips.tomorrow.length === 0 && <p className="notice">No shuttles today or tomorrow</p>}
+      <ul className="deps">
+        {trips.today.map((t) => (
+          <DepartureRow key={t.departS} departS={t.departS} arriveS={t.arriveS} nowS={secondsSinceMidnight(new Date(now))} />
+        ))}
+        {trips.tomorrow.length > 0 && <li className="day-break">Tomorrow</li>}
+        {trips.tomorrow.map((t) => (
+          <DepartureRow key={`t${t.departS}`} departS={t.departS + 86_400} arriveS={t.arriveS + 86_400} nowS={secondsSinceMidnight(new Date(now))} />
         ))}
       </ul>
     </section>

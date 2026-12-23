@@ -2,8 +2,8 @@
 // useStagger (#291), and useFlip (#292).
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { brand, contrastRatio } from "../src/brand";
-import { BADGE_TEXT_MIN, badgeTextColor, RouteBadge, routeBadgeColors } from "../src/components/RouteBadge";
+import { contrastRatio } from "../src/brand";
+import { RouteBadge, routeBadgeColors } from "../src/components/RouteBadge";
 import { Skeleton } from "../src/components/Skeleton";
 import { flipDeltas, useFlip } from "../src/motion/useFlip";
 import { STAGGER_CLASS, STAGGER_MAX_INDEX, useStagger } from "../src/motion/useStagger";
@@ -22,29 +22,16 @@ afterEach(() => {
 });
 
 describe("RouteBadge (#260, #247)", () => {
-  it("guarantees WCAG >= 4.5:1 text contrast for brand, official and fallback routes", () => {
-    const cases: [string, string | null | undefined][] = [
-      ["A1", undefined],
-      ["A2", undefined],
-      ["rail", undefined],
-      ["466", "#1D4ED8"],
-      ["70", "#FDE047"],
-      ["72", "#000000"],
-      ["73", "#3EE6A0"], // emerald too close to good -> falls back to neutral
-      ["X20", null],
-    ];
-    for (const [route, official] of cases) {
-      const c = routeBadgeColors(route, official);
-      expect(c.contrast, `${route} (${c.fill} / ${c.text})`).toBeGreaterThanOrEqual(BADGE_TEXT_MIN);
-      expect(contrastRatio(c.fill, c.text)).toBeGreaterThanOrEqual(4.5);
+  it("keeps its text at 4.5:1 or better on every route", () => {
+    for (const route of ["A1", "A2", "rail", "466", "70", "X20"]) {
+      const c = routeBadgeColors(route);
+      expect(contrastRatio(c.fill, c.text), route).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it("picks obsidian on light fills and mono white on dark fills", () => {
-    expect(badgeTextColor(brand.routeA1)).toBe(brand.obsidian);
-    expect(badgeTextColor(brand.routeA2)).toBe(brand.obsidian);
-    expect(badgeTextColor(brand.routeRail)).toBe(brand.obsidian);
-    expect(badgeTextColor("#1E1B4B")).toBe(brand.mono);
+  it("tells the buses at the station apart by colour", () => {
+    const at = ["A1", "A2", "466", "70", "72", "73", "190", "rail"];
+    expect(new Set(at.map((r) => routeBadgeColors(r).fill)).size).toBe(at.length);
   });
 
   it("renders route badges and pairs rail with the rail-front icon", () => {
@@ -99,7 +86,8 @@ describe("AboutView (#274, #331)", () => {
     expect(container.querySelector('svg[data-variant="lockup"]')).toBeInTheDocument();
     expect(screen.getByText("0.6.0")).toBeInTheDocument();
     expect(screen.getByText("1.35 min")).toBeInTheDocument();
-    expect(screen.getByText(/pack 2026-10-28/)).toBeInTheDocument();
+    expect(screen.getByText("Data versions")).toBeInTheDocument();
+    expect(screen.getAllByText(/^2026-10-28/)[0]).toBeInTheDocument();
     expect(screen.getByText(TRAFFIC_NOTE)).toBeInTheDocument();
 
     for (const src of DATA_SOURCES) {

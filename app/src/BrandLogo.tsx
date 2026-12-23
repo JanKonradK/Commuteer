@@ -21,6 +21,8 @@ export interface BrandLogoProps {
 const SMALL_BELOW = 33;
 const LOCKUP_D = /id="wordmark" d="([^"]+)"/.exec(lockupSvg)?.[1] ?? "";
 const LOCKUP_W = Number(/viewBox="0 0 ([\d.]+) 108"/.exec(lockupSvg)?.[1] ?? 108);
+/** More air between the tile and the name than the drawing has. */
+const LOCKUP_AIR = 16;
 const TILE = "M24 0H84A24 24 0 0 1 108 24V84A24 24 0 0 1 84 108H24A24 24 0 0 1 0 84V24A24 24 0 0 1 24 0Z";
 const TILE_INNER = "M24 1H84A24 24 0 0 1 108 25V85A24 24 0 0 1 84 109H24A24 24 0 0 1 0 85V25A24 24 0 0 1 24 1Z";
 
@@ -83,7 +85,7 @@ export function BrandLogo({ size = 48, variant = "mark", pulse = false, label = 
   }
 
   const lockup = variant === "lockup";
-  const width = lockup ? Math.round((size * LOCKUP_W) / 108) : size;
+  const width = lockup ? Math.round((size * (LOCKUP_W + LOCKUP_AIR)) / 108) : size;
   const showPulse = pulse && !reduce;
   return (
     <svg
@@ -92,7 +94,7 @@ export function BrandLogo({ size = 48, variant = "mark", pulse = false, label = 
       data-variant={variant}
       width={width}
       height={size}
-      viewBox={`0 0 ${lockup ? LOCKUP_W : 108} 108`}
+      viewBox={`0 0 ${lockup ? LOCKUP_W + LOCKUP_AIR : 108} 108`}
     >
       <defs>
         {!mono && <LoopGradient id={ids.loop} y1={28.5} y2={79.5} />}
@@ -113,6 +115,8 @@ export function BrandLogo({ size = 48, variant = "mark", pulse = false, label = 
             fillRule="evenodd"
             clipPath={`url(#${ids.clip})`}
           />
+          {/* An edge that keeps the tile off a dark page. */}
+          <path d={TILE} fill="none" stroke="#BED2FF" strokeOpacity="0.16" strokeWidth="4" clipPath={`url(#${ids.clip})`} />
         </>
       )}
       <path d="M69.09 40.50 A21 21 0 1 0 69.09 67.50" stroke={stroke} strokeWidth="9" strokeLinecap="round" fill="none" />
@@ -123,7 +127,7 @@ export function BrandLogo({ size = 48, variant = "mark", pulse = false, label = 
         </circle>
       )}
       <circle cx="74" cy="54" r="6.5" fill={fill} />
-      {lockup && <path d={LOCKUP_D} fill={brand.fg} />}
+      {lockup && <path d={LOCKUP_D} fill="currentColor" transform={`translate(${LOCKUP_AIR} 0)`} />}
     </svg>
   );
 }

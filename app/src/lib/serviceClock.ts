@@ -35,6 +35,20 @@ export function dublinParts(t: number | Date): DublinParts {
   return { year: p.year, month: p.month, day: p.day, hour: p.hour % 24, minute: p.minute, second: p.second };
 }
 
+/**
+ * A Date whose *local* fields (getHours, getDay, getDate...) read as the Dublin wall clock,
+ * for code that needs the weekday or hour. Not an instant: never compare or subtract it.
+ */
+export function dublinLocal(t: number | Date): Date {
+  const p = dublinParts(t);
+  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+}
+
+/** Epoch ms of `s` seconds after today's Dublin midnight (`s` may exceed a day). */
+export function serviceMs(now: number | Date, s: number): number {
+  return midnightOf(serviceDateOf(now)) + s * 1000;
+}
+
 /** The Dublin calendar date at instant `t`, as YYYY-MM-DD. */
 export function serviceDateOf(t: number | Date): string {
   const { year, month, day } = dublinParts(t);

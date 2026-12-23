@@ -19,32 +19,28 @@ describe("flags", () => {
   it("exposes expected flag names and graduated defaults", () => {
     expect(FLAG_NAMES).toEqual([
       "raptor",
-      "glass",
       "island",
       "rideFgsLocation",
       "liveUpdates",
-      "cartoTiles",
       "dataBundle",
     ]);
     expect(getAllFlags()).toEqual({
       raptor: true,
-      glass: true,
       island: true,
       rideFgsLocation: true,
       liveUpdates: true,
-      cartoTiles: true,
-      dataBundle: false,
+      dataBundle: true,
     });
   });
 
   it("persists overrides (both off and on) and notifies subscribers", () => {
     const fn = vi.fn();
     const off = subscribeFlags(fn);
-    setFlag("glass", false);
+    setFlag("island", false);
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(getFlag("glass")).toBe(false);
-    expect(JSON.parse(localStorage.getItem("flags")!)).toEqual({ glass: false });
-    setFlag("glass", true);
+    expect(getFlag("island")).toBe(false);
+    expect(JSON.parse(localStorage.getItem("flags")!)).toEqual({ island: false });
+    setFlag("island", true);
     expect(fn).toHaveBeenCalledTimes(2);
     expect(JSON.parse(localStorage.getItem("flags")!)).toEqual({});
     off();
@@ -62,10 +58,10 @@ describe("flags", () => {
   });
 
   it("ignores junk in storage", async () => {
-    localStorage.setItem("flags", JSON.stringify({ glass: "yes", dataBundle: true, bogus: true }));
+    localStorage.setItem("flags", JSON.stringify({ island: "yes", dataBundle: true, bogus: true }));
     vi.resetModules();
     const fresh = await import("../src/lib/flags");
-    expect(fresh.getAllFlags()).toMatchObject({ glass: true, dataBundle: true });
+    expect(fresh.getAllFlags()).toMatchObject({ island: true, dataBundle: true });
     expect("bogus" in fresh.getAllFlags()).toBe(false);
   });
 

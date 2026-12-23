@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -271,13 +271,15 @@ def test_bus_history_exports_app_data(
     )
     calls: list[date] = []
 
-    def fake_build_day(sink: object, day: date, gtfs: Path) -> dict[str, int]:
+    def fake_build_day(sink: object, day: date, zips: Iterable[Path]) -> dict[str, int]:
         calls.append(day)
+        assert [p.read_bytes() for p in zips] == [b"zip"]
         return {"trips": 0, "stop_times": 0, "examples": 0}
 
     monkeypatch.setattr(history, "build_day", fake_build_day)
     monkeypatch.setattr(handlers, "Path", lambda p: tmp_path / "gtfs.zip")
-    out = handlers.bus_history({"date": "2026-10-28"}, None)
+    handlers.bus_history({"date": "2026-10-28"}, None)
+    out = handlers.app_data({"date": "2026-10-28"}, None)
     assert calls == [date(2026, 10, 28)]
     assert set(out["app_data"]) == {"bands", "segments"}
     manifest = json.loads(s3.get_object(Bucket="data", Key=handlers.MANIFEST_KEY)["Body"].read())

@@ -5,10 +5,14 @@ Covers master-plan item **#344** and documents the agreed trade-offs across the 
 ```mermaid
 flowchart LR
   subgraph AWS["AWS (eu-north-1)"]
-    EB[EventBridge Scheduler] --> Poller[Lambda: poller<br/>every 30 s]
-    EB --> Hist[Lambda: bus_history<br/>nightly 04:00]
+    EB[EventBridge Scheduler] --> Poller[Lambda: poller<br/>trains 30 s, buses 60 s]
+    EB --> Hist[Lambda: bus_history<br/>nightly 06:00]
+    EB --> Timetable[Lambda: app_timetable<br/>daily 05:30]
+    EB --> AppData[Lambda: app_data<br/>nightly 07:00]
     Poller --> S3[(S3 bronze / silver / gold)]
     Hist --> S3
+    AppData --> S3
+    Timetable --> S3
     S3 --> Live[Lambda Function URL: bus_live<br/>live + ?data=manifest]
   end
   subgraph Client["App (React + Capacitor Android)"]
@@ -48,17 +52,18 @@ flowchart LR
 
 ## 3. Versioned Data Bundle (#085–#089, #095)
 
-All dynamic timetable and statistical assets are delivered through the existing `bus_live` Lambda Function URL in `eu-north-1` (no new Lambda or schedule):
+All dynamic timetable and statistical assets are delivered through the existing `bus_live` Lambda Function URL in `eu-north-1`:
 
 | Part | Producer | Cadence | S3 Path | Size Constraint |
 |---|---|---|---|---|
-| `pack` | `.github/workflows/pack.yml` (OIDC + manual approval) | Weekly | `gold/app-data/pack/<v>.json` | < 4 MB gzipped |
-| `shapes` | `.github/workflows/pack.yml` (DP ≥ 6 m, deduped by `shape_id`) | Weekly | `gold/app-data/shapes/<v>.json` | ≤ 180 KB raw |
-| `bands` | Nightly `bus_history` Lambda (28-day rolling, period-stratified, hierarchical shrinkage) | Nightly | `gold/app-data/bands/<v>.json` | < 4 MB gzipped |
-| `segments` | Nightly `bus_history` Lambda (empirical running/dwell times & typical traffic baseline) | Nightly | `gold/app-data/segments/<v>.json` | < 4 MB gzipped |
+| `pack` | `app_timetable` Lambda: every bus calling within 40 km of Athlone, with all its stops (`pack.yml` is the manual route) | Daily | `gold/app-data/pack/<v>.json` | < 4 MB gzipped |
+| `rail` | `app_timetable` Lambda: every Irish Rail train | Daily | `gold/app-data/rail/<v>.json` | < 4 MB gzipped |
+| `shapes` | `app_timetable` Lambda (DP ≥ 6 m, deduped by `shape_id`) | Daily | `gold/app-data/shapes/<v>.json` | ≤ 420 KB raw |
+| `bands` | Nightly `app_data` Lambda (28-day rolling, period-stratified, hierarchical shrinkage) | Nightly | `gold/app-data/bands/<v>.json` | < 4 MB gzipped |
+| `segments` | Nightly `app_data` Lambda (empirical running/dwell times & typical traffic baseline) | Nightly | `gold/app-data/segments/<v>.json` | < 4 MB gzipped |
 
-- **Endpoints:** `GET ?data=manifest` returns `{pack, shapes, bands, segments: {version, etag, bytes}}`; `GET ?data=<part>&v=<version>` serves immutable gzipped JSON (`cache-control: max-age=31536000, immutable`, `ETag` / `304`). Each part stays **< 4 MB** to stay safely under the 6 MB Lambda Function URL response limit.
-- **Client storage (`app/src/lib/dataBundle.ts`):** checks at most once per day on launch (deferred until Wi-Fi under Save-Data, #304), stores parts in IndexedDB (no `@capacitor/filesystem`), swaps atomically (invalidating `packIndex` WeakMaps), and falls back to the bundled copy offline.
+- **Endpoints:** `GET ?data=manifest` returns `{pack, shapes, rail, bands, segments: {version, etag, bytes}}`; `GET ?data=<part>&v=<version>` serves immutable gzipped JSON (`cache-control: max-age=31536000, immutable`, `ETag` / `304`). Each part stays **< 4 MB** to stay safely under the 6 MB Lambda Function URL response limit.
+- **Client storage (`app/src/lib/dataBundle.ts`):** checks at most every 6 h on launch (TFI renumbers trips every few days, and live times are looked up by trip ID) (deferred until Wi-Fi under Save-Data, #304), stores parts in IndexedDB (no `@capacitor/filesystem`), swaps atomically (invalidating `packIndex` WeakMaps), and falls back to the bundled copy offline.
 - **Release gate (#343):** `.github/workflows/release.yml` fails if the bundled pack expires in < 30 days without a newer manifest or if bands are > 14 days old.
 
 ## 4. Live Data Provider (`app/src/state/liveData.ts`, #147)
@@ -71,7 +76,7 @@ One shared `LiveDataPoller` coordinates all live feeds:
 
 ## 5. Map Engine & Motion Core (#105–#150, #231–#238)
 
-- **Tiles:** CARTO `dark_all` raster tiles behind the `cartoTiles` flag, falling back to CSS-inverted OSM tiles after 5 consecutive tile errors (#118–#119). `@2x` tiles are disabled in `lowfx` and Save-Data modes.
+- **Basemap** (`map/basemap.ts`): OpenFreeMap vector tiles drawn by MapLibre GL under Leaflet, in the app's own light and dark colours and its own font. Place names step aside for the picked route (`keepClear`). Tiles go through the shared tile cache, so places seen before work offline. Without WebGL 2, or if no tile arrives in 9 s, it falls back to OpenStreetMap's ready-made pictures, inverted in CSS for the dark map. They need no key. Retina tiles are off in `lowfx` and Save-Data modes.
 - **Layers:** static/per-poll routes, traffic zones, and stops render on `L.canvas`; at most 3 CSS-animated halos sit in a dedicated SVG pane; vehicle markers use keyed diffing (`VehicleLayer`) and glide on the single shared `frameLoop.ts` (#234) driven by `spring.ts` (#232).
 - **Performance & materials:** see [`docs/design.md`](design.md) and [`docs/perf.md`](perf.md).
 
@@ -84,7 +89,7 @@ One shared `LiveDataPoller` coordinates all live feeds:
   - *Idle commute follow (before departure window):* no 8 h wakelock. Uses inexact `AlarmManager.setAndAllowWhileIdle` alarms + a short 15 s partial wakelock per fetch (budget ≤ 0.5% / 30 min in Doze).
   - *Active ride:* bounded wakelock `min(remaining + 5 min, 2 h)` with adaptive GPS intervals (`riding-near` 5 s, `riding` 15 s; budget ≤ 4.0% / 30 min).
 - **Android 16 Live Updates (#175–#176, #327):** uses `ProgressStyle` with orchid accent `0xFFC77DFF` and explicitly avoids `setColorized(true)` so system promotion is preserved.
-- **Privacy (#340):** `AndroidManifest.xml` sets `android:allowBackup="false"` and `res/xml/data_extraction_rules.xml` excludes WebView `localStorage` and IndexedDB from cloud backup and device transfer. Location never leaves the phone except as map bbox or followed trip IDs. See [`docs/ops.md`](ops.md#privacy-340).
+- **Privacy (#340):** `AndroidManifest.xml` sets `android:allowBackup="false"` and `res/xml/data_extraction_rules.xml` excludes WebView `localStorage` and IndexedDB from cloud backup and device transfer. Commuteer's own API only sees a map bbox or followed trip IDs; the walking router, weather and place search get the coordinates or text they need. See [`docs/ops.md`](ops.md#privacy-340).
 
 ## 7. Feature Flags (`app/src/lib/flags.ts`, #005)
 
@@ -93,12 +98,10 @@ Risky surfaces ship behind per-device flags (off by default, toggleable in **Set
 | Flag | Surface |
 |---|---|
 | `raptor` | RAPTOR multi-modal journey planner |
-| `glass` | Obsidian glass & smoked frost chrome |
 | `island` | Live Island floating pill |
 | `rideFgsLocation` | Android FGS `location` ride tracking |
 | `liveUpdates` | Android 16 promoted Live Updates notification |
-| `cartoTiles` | CARTO dark basemap tiles |
-| `dataBundle` | Remote versioned data bundle (`?data=manifest`) |
+| `dataBundle` | Remote versioned data bundle (`?data=manifest`), on by default |
 
 ## 8. Brand Pipeline (#305–#332)
 
@@ -117,7 +120,7 @@ Commuteer uses **no third-party traffic feed** — traffic is inferred purely fr
 |---|---|---|
 | [TFI GTFS & GTFS-Realtime](https://developer.nationaltransport.ie/) | Bus timetables, stops, live trip updates and vehicle positions | National Transport Authority open data (CC BY 4.0) |
 | [Irish Rail realtime API](https://api.irishrail.ie/realtime/) | Train times, positions, station boards and movements | Iarnród Éireann open data |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map data, places and Nominatim search | © OpenStreetMap contributors, ODbL 1.0 |
-| [CARTO](https://carto.com/attributions) | Dark/light basemap tiles (non-commercial) | © CARTO, built on OpenStreetMap data |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Map data, fallback tiles, places and Nominatim search | © OpenStreetMap contributors, ODbL 1.0 |
+| [OpenFreeMap](https://openfreemap.org/) | Vector map tiles, no key | © OpenMapTiles (CC BY 4.0), data © OpenStreetMap contributors |
 | [Open-Meteo](https://open-meteo.com/) | Hourly and 15-min precipitation weather forecasts | CC BY 4.0 |
-| [OSRM](https://project-osrm.org/) | Pedestrian walking routes (`routed-foot`) | OSRM (BSD-2-Clause) on OpenStreetMap data (ODbL) |
+| [OSRM](https://project-osrm.org/) | Walking routes (`routed-foot`), and roads for rides without a published shape (`routed-car`) | OSRM (BSD-2-Clause) on OpenStreetMap data (ODbL) |

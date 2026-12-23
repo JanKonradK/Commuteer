@@ -4,7 +4,7 @@
 // shows up as a snapshot diff; update deliberately with `npx vitest run -u`.
 
 import { join } from "node:path";
-import pack from "../../src/data/bus-pack.json";
+import pack from "../fixtures/pack-2026-10-28.json";
 import type { BusPack } from "../../src/lib/buses";
 import { loadReplay, placeFromStop, replayFetch, runAt, snapshotAt } from "./runner";
 

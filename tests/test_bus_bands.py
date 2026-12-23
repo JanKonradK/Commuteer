@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -117,6 +118,7 @@ def test_period_of(hour: float, weekday: int, period: str) -> None:
 def test_route_short_name() -> None:
     assert route_short_name("03C 126 e a") == "126"
     assert route_short_name("X 466 a") == "466"
+    assert route_short_name("2_466_c_a") == "466"  # the format since November 2026
     assert route_short_name("466") == "466"
 
 
@@ -214,3 +216,19 @@ def test_window_ends_at_given_day(tmp_path: Path) -> None:
 def test_empty_history() -> None:
     b = build_bands([])
     assert b["days"] == 0 and b["buckets"] == [] and b["routes"] == {}
+
+
+def test_saved_day_counts_give_the_same_bands_as_the_rows() -> None:
+    now = datetime(2026, 1, 2, tzinfo=UTC)
+    rows = [
+        _row(f"A {i % 2} x", i % 13 / 3, tfi=i % 5, lead=i % 50, hour=i % 24, weekday=i % 7)
+        for i in range(2000)
+    ]
+    saved = B.counts_from_blob(B.counts_blob(B.count_rows(rows)))
+    assert build_bands([saved], generated=now) == build_bands([rows], generated=now)
+
+
+def test_histogram_quantiles_match_sorted_values() -> None:
+    xs = [round(((i * 37) % 101) / 10 - 3, 1) for i in range(500)]
+    exact = [round(B.quantile_sorted(sorted(xs), p), 2) for p in B.PROBS]
+    assert B._quantiles(Counter(round(x / B.STEP) for x in xs)) == pytest.approx(exact, abs=0.011)

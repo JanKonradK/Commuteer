@@ -6,13 +6,15 @@ import { type DelayDist, quantilesToDist } from "./busOdds";
 import { api, type BoardTrain, type Movements, type MovementStop } from "./irishRail";
 import { type DelayModel, loadModel, type Quantiles } from "./model";
 import { type Prediction, predictJourney } from "./predict";
+import { dublinParts } from "./serviceClock";
 
 const PASSENGER = new Set(["O", "S", "D"]);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Irish Rail's train date format for a day, e.g. "10 Dec 2026". */
 export function trainDateOf(d: Date = new Date()): string {
-  return `${String(d.getDate()).padStart(2, "0")} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  const { year, month, day } = dublinParts(d);
+  return `${String(day).padStart(2, "0")} ${MONTHS[month - 1]} ${year}`;
 }
 
 /** Passenger calls (origin, stops, destination) in running order. */

@@ -10,7 +10,7 @@
 // Times are seconds since Dublin midnight of the query's service date (like `planner.ts`
 // `nowS`); yesterday's after-midnight trips and tomorrow's early trips are included.
 
-import { type BusPack, servicePackDay } from "./buses";
+import { type BusPack, canAlight, canBoard, servicePackDay } from "./buses";
 import { type BusBands, delayDist, quantile } from "./busOdds";
 import { packIndex } from "./packIndex";
 import type { PlanLeg } from "./planner";
@@ -173,6 +173,9 @@ function buildFootpaths(geo: GroupGeo, walkSpeedMps: number, maxM: number): Foot
 interface BasePattern {
   route: number;
   stops: Int32Array;
+  /** 1 per position where nobody may get on / off (e.g. set-down only). */
+  noBoard: Uint8Array;
+  noAlight: Uint8Array;
   trips: number[];
 }
 
@@ -190,9 +193,13 @@ function packPatterns(pack: BusPack): PackPatterns {
   pack.trips.forEach((trip, ti) => {
     const calls = trip[4];
     let key = `${trip[1]}:`;
-    for (const c of calls) key += `${c[0]},`;
+    for (const c of calls) key += c[5] ? `${c[0]}/${c[5]},` : `${c[0]},`;
     let p = byKey.get(key);
-    if (!p) byKey.set(key, (p = { route: trip[1], stops: Int32Array.from(calls, (c) => c[0]), trips: [] }));
+    if (!p) byKey.set(key, (p = { route: trip[1], stops: Int32Array.from(calls, (c) => c[0]),
+        noBoard: Uint8Array.from(calls, (c) => (canBoard(c) ? 0 : 1)),
+        noAlight: Uint8Array.from(calls, (c) => (canAlight(c) ? 0 : 1)),
+        trips: [],
+      }));
     p.trips.push(ti);
   });
   const modeOfRoute = pack.routes.map<TransitMode>((r) => (/rail/i.test(r[2]) ? "train" : "bus"));
@@ -211,6 +218,8 @@ interface Pattern {
   nodes: Int32Array;
   /** pack stop index per position, -1 for a virtual stop. */
   stops: Int32Array;
+  noBoard: Uint8Array;
+  noAlight: Uint8Array;
   /** per trip row: pack trip index, or -(virtual index + 1). */
   tripRef: Int32Array;
   /** per trip row: service day offset (-1, 0, +1). */
@@ -299,6 +308,8 @@ function buildDay(pack: BusPack, serviceDate: string): DayTimetable {
         label: route[1],
         nodes: Int32Array.from(bp.stops, (s) => geo.groupOfStop[s]),
         stops: bp.stops,
+        noBoard: bp.noBoard,
+        noAlight: bp.noAlight,
         tripRef,
         dayOff,
         dep,
@@ -441,6 +452,8 @@ function buildNet(pack: BusPack, tt: DayTimetable, virtual: VirtualTrip[], walkS
       label: vt.label,
       nodes: Int32Array.from(vt.calls, nodeFor),
       stops: new Int32Array(n).fill(-1),
+      noBoard: new Uint8Array(n),
+      noAlight: new Uint8Array(n),
       tripRef: Int32Array.of(-(vi + 1)),
       dayOff: Int8Array.of(0),
       dep: Int32Array.from(vt.calls, (c) => Math.round(c.departS)),
@@ -823,7 +836,7 @@ function forward(ctx: Ctx, departS: number): ForwardResult {
       let fromAcc = false;
       for (let pos = firstPos[pi]; pos < n; pos++) {
         const node = p.nodes[pos];
-        if (row >= 0) {
+        if (row >= 0 && !p.noAlight[pos]) {
           const a = p.arr[row * n + pos];
           // Alight: improve the node label.
           const lim = Math.min(cur.arr[node], targetBest);
@@ -853,6 +866,7 @@ function forward(ctx: Ctx, departS: number): ForwardResult {
             }
           }
         }
+        if (p.noBoard[pos]) continue;
         // Board: can an earlier trip be caught here?
         let ready = INF;
         let readyWalk = 0;
@@ -1376,7 +1390,7 @@ export function raptorArriveBy(pack: BusPack, q: RaptorQuery, nowMs?: number): R
       let toEgr = false;
       for (let pos = lastPos[pi]; pos >= 0; pos--) {
         const node = p.nodes[pos];
-        if (row >= 0) {
+        if (row >= 0 && !p.noBoard[pos]) {
           const d = p.dep[row * n + pos];
           const lim = Math.max(cur.dep[node], originBest);
           if (d > lim || (d === cur.dep[node] && d > originBest && tripWalk < cur.walk[node])) {
@@ -1404,6 +1418,7 @@ export function raptorArriveBy(pack: BusPack, q: RaptorQuery, nowMs?: number): R
             }
           }
         }
+        if (p.noAlight[pos]) continue;
         // Alight: can a later trip be used, arriving here in time?
         let deadline = -INF;
         let dWalk = 0;

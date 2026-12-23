@@ -24,7 +24,7 @@ import { isFixFresh, onResume, recoverOnResume } from "../src/lib/resume";
 import { save } from "../src/lib/storage";
 import modelJson from "../src/model/delay-model.json";
 import { BusCard, BusView, estimateBoard } from "../src/views/BusView";
-import { trainDepartTimes } from "../src/views/TrainView";
+import { onTimePercent, trainDepartTimes } from "../src/views/TrainView";
 import { miniPack, STOP } from "./fixtures/miniPack";
 
 // Count estimator calls (#077/#078) without changing what it computes.
@@ -420,6 +420,17 @@ describe("#023 trains after midnight", () => {
     const t = trainDepartTimes(p("23:58", "00:10"), 120);
     expect(t.scheduledS).toBe(-120);
     expect(t.departS).toBe(600);
+  });
+});
+
+describe("train on-time chance shown", () => {
+  it("never reads 100% or 0%: the model caps its odds at 5–95%", () => {
+    expect(onTimePercent(0.95)).toBe(90);
+    expect(onTimePercent(0.84)).toBe(80);
+    expect(onTimePercent(0.5)).toBe(50);
+    expect(onTimePercent(0.05)).toBe(10);
+    expect(onTimePercent(0)).toBe(10);
+    expect(onTimePercent(1)).toBe(90);
   });
 });
 

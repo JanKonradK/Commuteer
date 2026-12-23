@@ -1,9 +1,10 @@
+import { dublinParts, secondsIntoDay } from "./serviceClock";
 import { Capacitor } from "@capacitor/core";
 import { Geolocation } from "@capacitor/geolocation";
 import type { BusPack } from "./buses";
 import { groupStops } from "./buses";
 import type { Commute, Connection, JourneyContext, JourneyStage } from "./commute";
-import { connectionKey } from "./commute";
+import { connectionKey, reverse } from "./commute";
 import { load, save } from "./storage";
 
 export interface JourneyState extends JourneyContext {
@@ -13,11 +14,20 @@ export interface JourneyState extends JourneyContext {
   originFix?: LocationFix;
 }
 export const routeKey = (c: Commute) => JSON.stringify(c.legs);
-export const localDay = (now: Date) => `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+export const localDay = (now: Date) => {
+  const { year, month, day } = dublinParts(now);
+  return `${year}-${month}-${day}`;
+};
 export function currentJourney(c: Commute, now: Date): JourneyState {
   const saved = load<JourneyState | null>("active-journey", null);
   return saved?.route === routeKey(c) && saved.day === localDay(now)
     ? saved : { route: routeKey(c), day: localDay(now), stage: "start" };
+}
+/** A trip the other way round that is still being followed: swapping only looks, it does not stop it. */
+export function followedBack(c: Commute, now: Date): JourneyState | null {
+  const back = currentJourney(reverse(c), now), end = back.chosen && (back.chosen.second ?? back.chosen.first).arriveS;
+  // Buses run late: it is over some time after it should have arrived.
+  return end && end + 30 * 60 > secondsIntoDay(now) ? back : null;
 }
 export function saveJourney(state: JourneyState) { save("active-journey", state); }
 export function isChosen(state: JourneyState, c: Connection): boolean {
@@ -67,7 +77,7 @@ export function followPhoneLocation(
   const near = (stage: JourneyStage) => anchors.filter((p) => p.stage === stage)
     .map((p) => distanceM(fix, p)).sort((a, b) => a - b)[0] ?? Infinity;
   const atStop = Math.min(90, Math.max(35, fix.accuracy));
-  const nowS = (now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds();
+  const nowS = Math.floor(secondsIntoDay(now));
   const selected = state.first?.kind !== "walk" ? state.first ?? state.chosen?.first : state.chosen?.first;
   const result = (stage: JourneyStage, walkMinOverride?: number): JourneyState => ({
     ...state, stage, first: stage === "first" && selected?.kind !== "walk" ? selected : undefined,

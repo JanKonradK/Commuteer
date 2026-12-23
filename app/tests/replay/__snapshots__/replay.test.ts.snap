@@ -55,7 +55,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "timetable",
-        "status": "Estimated near Gleeson Street (no live GPS yet)",
+        "status": "Next stop Gleeson Street (no live GPS yet)",
         "trip": "5940_102912",
       },
       {
@@ -69,7 +69,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "timetable",
-        "status": "Estimated near Connaught Street (no live GPS yet)",
+        "status": "Next stop Connaught Street (no live GPS yet)",
         "trip": "5940_103422",
       },
       {
@@ -83,7 +83,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Depart of Education (no live GPS yet)",
+        "status": "Next stop Depart of Education (no live GPS yet)",
         "trip": "5940_103914",
       },
       {
@@ -97,7 +97,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Slí an Chóiste (no live GPS yet)",
+        "status": "Next stop Slí an Chóiste (no live GPS yet)",
         "trip": "5940_103932",
       },
       {
@@ -111,7 +111,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Annesfield Woods (no live GPS yet)",
+        "status": "Next stop Annesfield Woods (no live GPS yet)",
         "trip": "5940_104406",
       },
       {
@@ -125,7 +125,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Woodville Road (no live GPS yet)",
+        "status": "Next stop Woodville Road (no live GPS yet)",
         "trip": "5940_104424",
       },
       {
@@ -167,7 +167,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 810,
         "route": "548",
         "source": "timetable",
-        "status": "Estimated near Thomastown Demesne (no live GPS yet)",
+        "status": "Next stop Thomastown Demesne (no live GPS yet)",
         "trip": "5979_274",
       },
       {
@@ -181,7 +181,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 810,
         "route": "819",
         "source": "timetable",
-        "status": "Estimated near Loughnavalley (no live GPS yet)",
+        "status": "Next stop Loughnavalley (no live GPS yet)",
         "trip": "5998_410",
       },
       {
@@ -195,7 +195,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 810,
         "route": "850",
         "source": "timetable",
-        "status": "Estimated near Belmont (no live GPS yet)",
+        "status": "Next stop Belmont (no live GPS yet)",
         "trip": "5975_541",
       },
       {
@@ -209,7 +209,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 07:50 1`] = `
         "radiusM": 810,
         "route": "72",
         "source": "timetable",
-        "status": "Estimated near TUS East Campus (no live GPS yet)",
+        "status": "Next stop TUS East Campus (no live GPS yet)",
         "trip": "5940_102761",
       },
     ],
@@ -310,7 +310,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:05 1`] = `
         "radiusM": 350,
         "route": "A1",
         "source": "gps+live",
-        "status": "Heading to Bellanamullia · your stop is next",
+        "status": "Heading to Bellanamullia, the last stop",
         "trip": "5940_103422",
       },
       {
@@ -422,7 +422,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:05 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "live-feed",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5940_102912",
       },
       {
@@ -436,7 +436,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:05 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "traffic+history",
-        "status": "Estimated near Cartrontroy (no live GPS yet)",
+        "status": "Next stop Cartrontroy (no live GPS yet)",
         "trip": "5940_103440",
       },
       {
@@ -450,7 +450,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:05 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "live-feed",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5940_103914",
       },
     ],
@@ -619,7 +619,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:20 1`] = `
         "radiusM": 490,
         "route": "72",
         "source": "gps+live",
-        "status": "Heading to Birr · your stop is next",
+        "status": "Heading to Birr, the last stop",
         "trip": "5940_102761",
       },
       {
@@ -787,7 +787,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 350,
         "route": "A1",
         "source": "gps+live",
-        "status": "Heading to Bellanamullia · your stop is next",
+        "status": "Heading to Bellanamullia, the last stop",
         "trip": "5940_103440",
       },
       {
@@ -857,7 +857,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 560,
         "route": "70",
         "source": "gps+live",
-        "status": "Heading to Athlone Stn · your stop is next",
+        "status": "Heading to Athlone Stn, the last stop",
         "trip": "5940_102649",
       },
       {
@@ -871,7 +871,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 280,
         "route": "466",
         "source": "gps+live",
-        "status": "Heading to Edgeworthstown · your stop is next",
+        "status": "Heading to Edgeworthstown, the last stop",
         "trip": "5940_99651",
       },
       {
@@ -899,7 +899,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "live-feed",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5940_102930",
       },
       {
@@ -913,7 +913,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "live-feed",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5940_103932",
       },
       {
@@ -927,7 +927,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 08:40 1`] = `
         "radiusM": 450,
         "route": "ATH1",
         "source": "timetable",
-        "status": "Estimated near Golden Island (no live GPS yet)",
+        "status": "Next stop Golden Island (no live GPS yet)",
         "trip": "5433_1",
       },
     ],
@@ -1143,7 +1143,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:00 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "timetable",
-        "status": "Estimated near Millcross Rd (no live GPS yet)",
+        "status": "Next stop Millcross Rd (no live GPS yet)",
         "trip": "5940_102968",
       },
       {
@@ -1157,7 +1157,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:00 1`] = `
         "radiusM": 450,
         "route": "ATH1",
         "source": "timetable",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5433_3",
       },
       {
@@ -1171,7 +1171,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:00 1`] = `
         "radiusM": 450,
         "route": "ATH1",
         "source": "timetable",
-        "status": "Estimated near Golden Island (no live GPS yet)",
+        "status": "Next stop Golden Island (no live GPS yet)",
         "trip": "5433_2",
       },
     ],
@@ -1243,7 +1243,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "live-feed",
-        "status": "Estimated near Northgate St (no live GPS yet)",
+        "status": "Next stop Northgate St (no live GPS yet)",
         "trip": "5940_102968",
       },
       {
@@ -1257,7 +1257,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A1",
         "source": "live-feed",
-        "status": "Estimated near Castle Street (no live GPS yet)",
+        "status": "Next stop Castle Street (no live GPS yet)",
         "trip": "5940_103476",
       },
       {
@@ -1271,7 +1271,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "live-feed",
-        "status": "Estimated near Coosan Road (no live GPS yet)",
+        "status": "Next stop Coosan Road (no live GPS yet)",
         "trip": "5940_103968",
       },
       {
@@ -1285,7 +1285,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Millbrook (no live GPS yet)",
+        "status": "Next stop Millbrook (no live GPS yet)",
         "trip": "5940_103988",
       },
       {
@@ -1299,7 +1299,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "live-feed",
-        "status": "Estimated near Athlone Stn (no live GPS yet)",
+        "status": "Next stop Athlone Stn (no live GPS yet)",
         "trip": "5940_104460",
       },
       {
@@ -1313,7 +1313,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "live-feed",
-        "status": "Estimated near Blyry Lower (no live GPS yet)",
+        "status": "Next stop Blyry Lower (no live GPS yet)",
         "trip": "5940_104478",
       },
       {
@@ -1327,7 +1327,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "ATH1",
         "source": "timetable",
-        "status": "Estimated near Golden Island (no live GPS yet)",
+        "status": "Next stop Golden Island (no live GPS yet)",
         "trip": "5433_4",
       },
       {
@@ -1383,7 +1383,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 450,
         "route": "A2",
         "source": "timetable",
-        "status": "Estimated near Kilmartin Ctr (no live GPS yet)",
+        "status": "Next stop Kilmartin Ctr (no live GPS yet)",
         "trip": "5940_103950",
       },
       {
@@ -1397,7 +1397,7 @@ exports[`golden replay: Wed 2026-10-28 > baseline at 09:20 1`] = `
         "radiusM": 810,
         "route": "763",
         "source": "timetable",
-        "status": "Estimated near Glentaun (no live GPS yet)",
+        "status": "Next stop Glentaun (no live GPS yet)",
         "trip": "5931_283",
       },
     ],

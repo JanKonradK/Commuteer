@@ -1,12 +1,14 @@
 // Weather for "should I stay at work a bit longer?": an hourly strip where the best hour to
 // wait at the change is lit and hours with a bus carry a bus icon, and a small chip per trip.
 
+import type { CSSProperties } from "react";
 import { Icon, type IconName } from "./icons";
+import { dublinParts } from "./lib/serviceClock";
 import { misery, type ScoredHour, stayLonger, weatherAt, type WeatherHour, weatherIconName } from "./lib/weather";
 
 const HOUR_MS = 3_600_000;
 const pad = (n: number) => String(n).padStart(2, "0");
-const hh = (ms: number) => `${pad(new Date(ms).getHours())}:00`;
+const hh = (ms: number) => `${pad(dublinParts(ms).hour)}:00`;
 
 /** WMO weather code to a line icon (#258). */
 export function weatherIcon(h: WeatherHour): IconName {
@@ -49,7 +51,7 @@ export function WeatherStrip({ hours, now, trips = [] }: { hours: WeatherHour[];
           const best = pick?.at === h.at && i > 0;
           const bus = trips.some((t) => t.waitMs >= h.at && t.waitMs < h.at + HOUR_MS);
           return (
-            <div key={h.at} role="listitem" className={`wx-hour ${h.misery.tone}${best ? " best" : ""}`}
+            <div key={h.at} role="listitem" className={`wx-hour ${h.misery.tone}${best ? " best" : ""}`} style={{ "--rain": h.rainChance / 100 } as CSSProperties}
               aria-label={`${hh(h.at)}: ${h.misery.label}, ${Math.round(h.tempC)} degrees, ${rainText(h)}${bus ? ", you could wait for a bus then" : ""}`}>
               <span className="wx-time">{i === 0 ? "Now" : hh(h.at)}</span>
               <span className="wx-icon"><Icon name={weatherIcon(h)} size={20} /></span>
@@ -64,7 +66,7 @@ export function WeatherStrip({ hours, now, trips = [] }: { hours: WeatherHour[];
   );
 }
 
-/** Weather chip (#284): icon + temperature + rain % only, with tone border. */
+/** Weather chip (#284): rain chance when it matters, otherwise the temperature. The hourly strip has both. */
 export function WeatherChip({ hour }: { hour: WeatherHour }) {
   const m = misery(hour);
   return (
@@ -73,8 +75,7 @@ export function WeatherChip({ hour }: { hour: WeatherHour }) {
       title={`At the change: ${m.label.toLowerCase()}, ${Math.round(hour.tempC)}°, ${rainText(hour)}`}
     >
       <Icon name={weatherIcon(hour)} size={15} />
-      <span className="numeral">{Math.round(hour.tempC)}°</span>
-      <span className="numeral">{Math.round(hour.rainChance)}%</span>
+      <span className="numeral">{hour.rainChance >= 20 ? rainText(hour) : `${Math.round(hour.tempC)}°`}</span>
     </span>
   );
 }

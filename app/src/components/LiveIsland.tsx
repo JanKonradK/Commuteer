@@ -1,4 +1,4 @@
-// Live Island (#242–#245): a floating pill under the status bar that carries the one live thing
+// Live Island (#242–#245): a floating pill above the tab bar that carries the one live thing
 // that matters right now. Compact (36 px: route badge + Ring countdown + Odometer) ↔ expanded
 // (speed, delay sparkline, next stop, ±radius; max 92 vw) on the `gentle` spring, with the
 // content cross-fading at 40% progress. Exactly one state at a time:
@@ -13,6 +13,7 @@ import { animate } from "../motion/spring";
 import { useReducedMotion } from "../motion/useReducedMotion";
 import { Odometer } from "./Odometer";
 import { Ring } from "./Ring";
+import { RouteBadge } from "./RouteBadge";
 import { Sparkline } from "./Sparkline";
 
 export type IslandState = "hidden" | "prompt" | "countdown" | "riding" | "alert" | "catches";
@@ -92,23 +93,22 @@ export function promptText(p: Pick<IslandPrompt, "route" | "dest" | "reversed">)
 
 const CSS = `
 .live-island{position:fixed;left:50%;transform:translateX(-50%);z-index:var(--z-island,45);box-sizing:border-box;
-  display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:999px;overflow:hidden;cursor:pointer;
-  background:var(--charcoal,#121219);color:var(--text,#fff);box-shadow:0 6px 24px rgb(0 0 0 / .35);max-width:92vw;
-  border:1px solid rgb(255 255 255 / .08);font:inherit;text-align:left}
-.live-island[data-edge="true"]{left:auto;right:0;transform:none;padding:0;border-radius:8px 0 0 8px}
-.live-island .island-badge{display:inline-grid;place-items:center;min-width:28px;height:22px;padding:0 6px;border-radius:6px;
-  font-weight:700;font-size:13px;background:var(--route-a1,#38D6F5);color:#0B0B10}
+  display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:24px;overflow:hidden;cursor:pointer;
+  color:var(--fg,#fff);max-width:calc(100vw - 24px);
+  border:0;font:inherit;text-align:left}
+.live-island[data-edge="true"]{left:auto;right:0;transform:none;padding:0;border-radius:24px 0 0 24px}
+.live-island .island-badge{display:inline-grid;place-items:center;min-width:28px;height:22px;padding:0 8px;border-radius:999px;
+  font-weight:700;font-size:13px;background:var(--route-a1,#38D6F5);color:var(--obsidian,#0C1018)}
 .live-island .island-body{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
 .live-island .island-row{display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-island .island-row:only-child{flex:1}
+.live-island .island-to{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .live-island .island-muted{opacity:.72;font-size:12px}
-.live-island[data-state="alert"] .ring{animation:island-breathe 1.6s ease-in-out infinite;color:var(--warn,#F0A83C)}
+.live-island.docked .island-muted{opacity:1;font-size:inherit}
+.live-island[data-state="alert"] .ring{color:var(--warn,#F0A83C)}
 .live-island[data-state="alert"][data-tone="bad"] .ring{color:var(--bad,#FF5A48)}
-.live-island[data-state="catches"]{animation:island-flash .6s ease-out 1;color:var(--good,#46C795)}
+.live-island[data-state="catches"]{color:var(--good,#46C795)}
 .live-island .island-x{background:none;border:0;color:inherit;padding:6px;margin-right:-4px;cursor:pointer}
-@keyframes island-breathe{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.12);opacity:.7}}
-@keyframes island-flash{0%{box-shadow:0 0 0 0 var(--good,#46C795)}100%{box-shadow:0 0 0 12px transparent}}
-@media (prefers-reduced-motion:reduce){.live-island .ring,.live-island{animation:none!important}}
-html.lowfx .live-island .ring,html.lowfx .live-island{animation:none!important}
 `;
 
 function useCatchFlash(catches: LiveIslandProps["catches"]): boolean {
@@ -181,7 +181,10 @@ export function LiveIsland(props: LiveIslandProps) {
 
   if ((!enabled && !props.force) || state === "hidden") return null;
 
-  const top = props.onMap ? "calc(var(--sat) + 8px + var(--search-capsule-h, 56px))" : "calc(var(--sat) + 8px)";
+  // On the map: under the search bar. Elsewhere: docked above the tab bar, within thumb reach.
+  const place = props.onMap
+    ? { top: "calc(var(--sat) + 8px + var(--search-capsule-h, 60px))" }
+    : { bottom: "calc(var(--sab) + var(--tabbar) + 8px)" };
   const ride = props.ride;
   const onClick = () => {
     if (edge) return restore();
@@ -217,10 +220,12 @@ export function LiveIsland(props: LiveIslandProps) {
     const ringPct = (Math.max(0, ride.etaMin) / (ride.windowMin ?? 30)) * 100;
     const compact = (
       <div className="island-row">
-        <span className="island-badge">{ride.route}</span>
+        <RouteBadge route={ride.route} size="sm" />
         <Ring value={ringPct} size={24} strokeWidth={3} label="Time to stop" valueText={`${Math.round(ride.etaMin)} minutes`} />
         <Odometer value={countdownText(ride.etaMin)} />
         <span className="island-muted">min</span>
+        {!props.onMap && <span className="island-to">to {ride.nextStop}</span>}
+        {!props.onMap && <Icon name="next" size={16} />}
         {ride.offline && <span className="island-muted">Offline estimate</span>}
       </div>
     );
@@ -285,7 +290,7 @@ export function LiveIsland(props: LiveIslandProps) {
       <style>{CSS}</style>
       <div
         ref={el}
-        className="live-island"
+        className={`live-island${props.onMap ? "" : " docked"}`}
         role={state === "prompt" ? "button" : "status"}
         tabIndex={0}
         aria-label={edge ? `Show live island: ${label}` : label}
@@ -295,7 +300,7 @@ export function LiveIsland(props: LiveIslandProps) {
         data-expanded={isExpanded}
         data-edge={edge}
         data-reduced={reduced}
-        style={{ top, height: edge ? 48 : COMPACT_H }}
+        style={{ ...place, height: edge ? 48 : COMPACT_H }}
         onClick={onClick}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {

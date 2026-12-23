@@ -182,7 +182,7 @@ describe("frame-time probe (#252)", () => {
 });
 
 describe("lowfx signals & initPerfMode (#252)", () => {
-  it("responds to Settings toggle and prefers-reduced-transparency", () => {
+  it("follows the Settings toggle, and keeps its motion when the phone only asks for less transparency", () => {
     expect(getLowFxSetting()).toBe(false);
     expect(applyPerfMode("0.6.0")).toBe(false);
 
@@ -196,8 +196,8 @@ describe("lowfx signals & initPerfMode (#252)", () => {
 
     const { dispose } = initPerfMode("0.6.0");
     media.setReducedTransparency(true);
-    expect(isLowFx()).toBe(true);
-    expect(lowFxReasons("0.6.0")).toContain("reduced-transparency");
+    expect(applyPerfMode("0.6.0")).toBe(false);
+    expect(lowFxReasons("0.6.0")).toEqual([]);
 
     media.setReducedTransparency(false);
     expect(isLowFx()).toBe(false);
@@ -218,14 +218,13 @@ describe("reduced-data mode (#304)", () => {
     });
   });
 
-  it("caps radar to 60 s, disables @2x tiles, enables lowfx, and defers bundles off Wi-Fi", () => {
+  it("caps radar to 60 s, disables @2x tiles, keeps the motion, and defers bundles off Wi-Fi", () => {
     setConnection({ saveData: true, type: "cellular" });
     applyPerfMode("0.6.0");
 
     expect(isSaveData()).toBe(true);
     expect(isOnWifi()).toBe(false);
-    expect(isLowFx()).toBe(true);
-    expect(lowFxReasons("0.6.0")).toContain("save-data");
+    expect(isLowFx()).toBe(false);
     expect(radarIntervalMs(20_000)).toBe(SAVE_DATA_RADAR_MS);
     expect(radarIntervalMs(90_000)).toBe(90_000);
     expect(dataPolicy()).toEqual({

@@ -1,30 +1,29 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LiveIsland } from "./components/LiveIsland";
 import { Skeleton } from "./components/Skeleton";
 import { Icon, type IconName } from "./icons";
 import { handleBack, installBackButton, useBackLayer } from "./lib/backStack";
 import { getLiveJourneyState, NO_PROGRESS, reduceRideUpdate, subscribeRideUpdates } from "./lib/liveJourney";
 import { load, save } from "./lib/storage";
+import { setOverMap } from "./lib/theme";
 import { logQaEvent } from "./lib/qaLog";
-import { SpringValue } from "./motion/spring";
-import { useReducedMotion } from "./motion/useReducedMotion";
 import { getRideState, rehydrateFromNative, updateRide, useIslandExtras, useRide } from "./state/rideStore";
 import { UpdateBanner, useUpdates } from "./UpdateBanner";
+import { hapticSelect } from "./lib/haptics";
 import { useNow } from "./ui";
-import { CommuteView } from "./views/CommuteView";
 // #333: MapView stays eager because it is the default tab; secondary views are route-split.
 import { MapView, type MapLaunchIntent } from "./views/MapView";
 import { useShuttles } from "./views/ShuttleView";
 
 const TimetablesView = lazy(() => import("./views/TimetablesView").then((m) => ({ default: m.TimetablesView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
+const QaDiagnostics = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.QaDiagnosticsSection })));
 const AboutView = lazy(() => import("./views/AboutView").then((m) => ({ default: m.AboutView })));
 // #303: dev-only motion gallery; tree-shaken out of production builds.
 const MotionGallery = import.meta.env.DEV ? lazy(() => import("./dev/MotionGallery")) : null;
 
 const TABS = [
   { id: "map", icon: "map", label: "Map" },
-  { id: "commute", icon: "commute", label: "Commute" },
   { id: "timetables", icon: "timetable", label: "Timetables" },
   { id: "settings", icon: "settings", label: "Settings" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string }[];
@@ -32,7 +31,8 @@ type Tab = (typeof TABS)[number]["id"];
 
 const LEGACY_TIMETABLE_TABS = new Set(["train", "bus", "shuttle"]);
 
-/** The last open tab. Older versions had a tab per transport type: open that timetable instead. */
+/** The last open tab. Older versions had a Commute tab, now on the map, and one per transport
+ *  type: open that timetable instead. */
 function initialTab(): Tab {
   const saved = load<string>("tab", "map");
   const tab = TABS.find((t) => t.id === saved);
@@ -64,8 +64,15 @@ function AppShell() {
   // #064: once visited, the map stays mounted (hidden + inert) so a ride, its zoom and
   // the Leaflet tiles survive a tab switch.
   const [mapVisited, setMapVisited] = useState(tab === "map");
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  useEffect(() => setOverMap(tab === "map"), [tab]);
   const go = (t: Tab) => {
     setShowAbout(false);
+    // Pages slide in from the side their tab is on.
+    const order = TABS.map((x) => x.id) as Tab[];
+    document.documentElement.style.setProperty("--enter-from", order.indexOf(t) >= order.indexOf(tabRef.current) ? "12px" : "-12px");
+    if (t !== tabRef.current) void hapticSelect();
     setTab(t);
     save("tab", t);
     logQaEvent("nav", "tab", { tab: t });
@@ -74,8 +81,6 @@ function AppShell() {
   };
   const goRef = useRef(go);
   goRef.current = go;
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
 
   // #274: About screen registers on the hardware back stack (#075).
   useBackLayer(showAbout, () => setShowAbout(false));
@@ -125,15 +130,11 @@ function AppShell() {
           <div className="map-host" hidden={tab !== "map"} inert={tab !== "map"}>
             <MapView
               shuttles={shuttles}
+              onOpenSettings={openSettings}
               launchIntent={mapIntent}
               onConsumeIntent={() => setMapIntent(null)}
               active={tab === "map"}
             />
-          </div>
-        )}
-        {tab === "commute" && (
-          <div className="tab-pane" key="commute">
-            <CommuteView shuttles={shuttles} onOpenSettings={openSettings} onOpenMap={openMap} />
           </div>
         )}
         {tab === "timetables" && (
@@ -148,13 +149,14 @@ function AppShell() {
             {showAbout ? (
               <section className="about-screen">
                 <div className="about-bar">
-                  <button type="button" className="small-btn btn" onClick={() => setShowAbout(false)}>
-                    Back
+                  <button type="button" className="icon-button" aria-label="Back" onClick={() => setShowAbout(false)}>
+                    <span className="back-chevron"><Icon name="chevron" size={24} /></span>
                   </button>
-                  <h1 className="sr-only">About Commuteer</h1>
+                  <h1>About Commuteer</h1>
                 </div>
                 <Suspense fallback={<Skeleton cards={2} lines={3} label="Loading about" />}>
                   <AboutView />
+                  <QaDiagnostics />
                 </Suspense>
               </section>
             ) : (
@@ -165,88 +167,27 @@ function AppShell() {
           </div>
         )}
       </main>
-      {/* #242–#244: one island for the whole app; on the map it sits below the search capsule. */}
+      {/* #242–#244: one island for the whole app: above the tab bar, or below the search capsule on the map. */}
       <GlobalIsland onMap={tab === "map"} onOpenRide={() => go("map")} />
-      {/* #270, #279: Floating glass capsule dock with sliding pill indicator and nav semantics. */}
+      {/* #270, #279: Bottom bar with nav semantics. */}
       <Dock tab={tab} onSelect={go} />
     </>
   );
 }
 
-const DOCK_PILL_BASE = 100;
-
 /** Primary navigation dock (#270, #279, #289). */
 function Dock({ tab, onSelect }: { tab: Tab; onSelect: (t: Tab) => void }) {
-  const reduced = useReducedMotion();
-  const navRef = useRef<HTMLElement>(null);
-  const pillRef = useRef<HTMLSpanElement>(null);
-  const itemsRef = useRef<(HTMLButtonElement | null)[]>([]);
-  const geom = useRef({ x: 0, w: 0 });
-  const springs = useRef<{ x: SpringValue; w: SpringValue } | null>(null);
-  const measured = useRef(false);
-  const activeIdx = Math.max(0, TABS.findIndex((t) => t.id === tab));
-
-  useLayoutEffect(() => {
-    const paint = () => {
-      const el = pillRef.current;
-      if (el && geom.current.w > 0) {
-        el.style.transform = `translateX(${geom.current.x.toFixed(2)}px) scaleX(${(geom.current.w / DOCK_PILL_BASE).toFixed(4)})`;
-      }
-    };
-    const measure = (animateMove: boolean) => {
-      const btn = itemsRef.current[activeIdx];
-      if (!btn) return;
-      const x = btn.offsetLeft;
-      const w = btn.offsetWidth;
-      springs.current ??= {
-        x: new SpringValue(x, "snappy", (v) => {
-          geom.current.x = v;
-          paint();
-        }),
-        w: new SpringValue(w, "snappy", (v) => {
-          geom.current.w = v;
-          paint();
-        }),
-      };
-      if (!animateMove || reduced || !measured.current) {
-        springs.current.x.jump(x);
-        springs.current.w.jump(w);
-      } else {
-        springs.current.x.to(x);
-        springs.current.w.to(w);
-      }
-      measured.current = w > 0 || measured.current;
-    };
-    measure(true);
-    if (typeof ResizeObserver === "undefined" || !navRef.current) return;
-    const ro = new ResizeObserver(() => measure(false));
-    ro.observe(navRef.current);
-    return () => ro.disconnect();
-  }, [activeIdx, reduced]);
-
-  useLayoutEffect(
-    () => () => {
-      springs.current?.x.stop();
-      springs.current?.w.stop();
-    },
-    [],
-  );
-
   return (
-    <nav ref={navRef} className="tabs glass" aria-label="Primary">
-      <span ref={pillRef} className="tabs-pill" aria-hidden="true" />
-      {TABS.map((t, i) => (
+    <nav className="tabs" aria-label="Primary">
+      {TABS.map((t) => (
         <button
           key={t.id}
-          ref={(el) => {
-            itemsRef.current[i] = el;
-          }}
           type="button"
           aria-current={tab === t.id ? "page" : undefined}
           className={tab === t.id ? "on" : ""}
           onClick={() => onSelect(t.id)}
         >
-          <Icon name={t.icon} size={22} />
+          <Icon name={t.icon} size={24} filled={tab === t.id} />
           <span className="tab-label">{t.label}</span>
         </button>
       ))}
@@ -259,23 +200,25 @@ function GlobalIsland({ onMap, onOpenRide }: { onMap: boolean; onOpenRide: () =>
   const ride = useRide();
   const { live, prompt, alert } = useIslandExtras();
   const riding = ride.phase === "riding" && ride.tripId;
-  const targetMs = riding && live && live.tripId === ride.tripId ? live.etaMs : riding ? ride.tripEndMs ?? null : null;
+  // The map's own panel already shows the ride, so this appears on the other tabs only.
+  const shown = !onMap && live && (!riding || live.tripId === ride.tripId) ? live : null;
+  const targetMs = shown ? shown.etaMs : riding && !onMap ? ride.tripEndMs ?? null : null;
   const soon = targetMs !== null && targetMs - Date.now() <= 2 * 60_000;
   const now = useNow(soon ? 1_000 : 30_000);
   const island =
-    riding && live && live.tripId === ride.tripId
+    shown
       ? {
-          route: live.route,
-          nextStop: live.nextStop,
-          stopsAway: live.stopsAway,
-          etaMin: Math.max(0, Math.round((live.etaMs - now) / 60_000)),
-          speedKmh: live.speedKmh,
-          delayTrend: live.delayTrend,
-          trendLabel: live.trendLabel,
-          radiusM: live.radiusM,
-          offline: live.offline,
+          route: shown.route,
+          nextStop: shown.nextStop,
+          stopsAway: shown.stopsAway,
+          etaMin: Math.max(0, Math.round((shown.etaMs - now) / 60_000)),
+          speedKmh: shown.speedKmh,
+          delayTrend: shown.delayTrend,
+          trendLabel: shown.trendLabel,
+          radiusM: shown.radiusM,
+          offline: shown.offline,
         }
-      : riding && ride.tripEndMs
+      : riding && !onMap && ride.tripEndMs
         ? { route: ride.route ?? "Bus", nextStop: ride.dest ?? "your stop", stopsAway: 0, etaMin: Math.max(0, Math.round((ride.tripEndMs - now) / 60_000)) }
         : null;
   return (

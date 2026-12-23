@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../icons";
 import { LiveIsland } from "../components/LiveIsland";
 import { Odometer } from "../components/Odometer";
 import { Ring } from "../components/Ring";
-import { RailFrontIcon, RouteBadge } from "../components/RouteBadge";
+import { RouteBadge } from "../components/RouteBadge";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import { Sparkline } from "../components/Sparkline";
@@ -19,9 +19,9 @@ import { useFlip } from "../motion/useFlip";
 import { useStagger } from "../motion/useStagger";
 
 export const GALLERY_ICONS = [
-  "commute", "train", "bus", "shuttle", "refresh", "swap", "edit", "plus", "pin", "chevron", "next",
+  "commute", "train", "bus", "shuttle", "refresh", "swap", "plus", "pin", "chevron", "next",
   "timetable", "settings", "sun", "moon", "cloud", "rain", "snow", "fog", "storm", "expand", "close",
-  "walk", "bell", "map", "search", "navigate", "target", "alert", "radar",
+  "walk", "bell", "map", "search", "navigate", "target", "alert", "offline", "layers", "star", "home", "work", "school",
 ] as const satisfies readonly IconName[];
 
 type IslandDemo = "countdown" | "riding" | "alert" | "prompt";
@@ -112,8 +112,8 @@ export default function MotionGallery() {
         <RouteBadge route="A1" />
         <RouteBadge route="A2" />
         <RouteBadge route="rail" />
-        <RouteBadge route="X20" official="E2007A" />
-        <RouteBadge route="466" official="#00FF00" />
+        <RouteBadge route="X20" />
+        <RouteBadge route="466" />
         <RouteBadge route="A1" size="sm" />
       </Section>
 
@@ -165,7 +165,7 @@ export default function MotionGallery() {
           </span>
         ))}
         <span title="rail-front" style={{ display: "grid", justifyItems: "center", gap: 4, width: 64, fontSize: 10 }}>
-          <RailFrontIcon size={24} />
+          <Icon name="rail-front" size={24} />
           rail-front
         </span>
       </Section>

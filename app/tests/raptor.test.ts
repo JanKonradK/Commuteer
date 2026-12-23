@@ -2,7 +2,7 @@
 
 import type { BusBands } from "../src/lib/busOdds";
 import type { BusPack } from "../src/lib/buses";
-import realPackJson from "../src/data/bus-pack.json";
+import realPackJson from "./fixtures/pack-2026-10-28.json";
 import { packIndex } from "../src/lib/packIndex";
 import { planMultiModalJourney } from "../src/lib/planner";
 import { createPlannerClient } from "../src/lib/plannerClient";

@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, Fragment, useEffect, useMemo, useState } from "react";
 import { BrandLogo } from "../BrandLogo";
+import { ArrivalWindowBar } from "../components/ArrivalWindowBar";
+import { DayBreak, DepartureRow } from "../components/DepartureRow";
+import { RouteBadge } from "../components/RouteBadge";
 import { Skeleton } from "../components/Skeleton";
 import { Icon } from "../icons";
 import { LiveLine } from "../LiveBus";
@@ -15,28 +18,24 @@ import {
   upcomingBuses,
   withLiveDelays,
 } from "../lib/buses";
-import { type BusBands, delayDist, loadBands, range80 } from "../lib/busOdds";
-import { fetchRadarSnapshot, type LiveBusOnMap } from "../lib/liveRadar";
+import { type BusBands, delayDist, range80 } from "../lib/busOdds";
+import { loadBands } from "../lib/dataBundle";
 import { type PlannedJourney, planMultiModalJourney } from "../lib/planner";
 import { clock } from "../lib/predict";
 import { estimateRealWorldBus, haversineM, type RealWorldEstimate, tripStopSchedule } from "../lib/realWorld";
-import { liveHeadways, type RouteLiveBus, scheduledHeadwayMin } from "../lib/routeLive";
 import { load, save } from "../lib/storage";
+import { useBundlePart } from "../lib/useBundlePart";
 import {
-  Chip,
-  delayTone,
   LIVE_REFRESH_MS,
   RefreshButton,
   RouteBar,
   RouteSelect,
   secondsSinceMidnight,
-  Times,
   UpdatedText,
   useAutoRefresh,
   useNow,
 } from "../ui";
 import type { MapLaunchIntent } from "./MapView";
-import { RouteTimetable } from "./RouteTimetable";
 
 export interface AthlonePreset {
   id: string;
@@ -51,7 +50,7 @@ export interface AthlonePreset {
 export const ATHLONE_PRESETS: readonly AthlonePreset[] = [
   {
     id: "a1-east",
-    label: "A1 · Monksland → TUS",
+    label: "Monksland – TUS",
     fromName: "Bellanamullia",
     toName: "TUS East Campus",
     fromCoord: [53.4216, -7.9892],
@@ -59,7 +58,7 @@ export const ATHLONE_PRESETS: readonly AthlonePreset[] = [
   },
   {
     id: "a1-stn",
-    label: "A1/A2 · Station → Golden Island",
+    label: "Station – Golden Island",
     fromName: "Athlone Stn",
     toName: "Golden Island",
     fromCoord: [53.4273, -7.9368],
@@ -67,7 +66,7 @@ export const ATHLONE_PRESETS: readonly AthlonePreset[] = [
   },
   {
     id: "a2-coosan",
-    label: "A2 · Station → Primary Care / Coosan",
+    label: "Station – Coosan",
     fromName: "Athlone Stn",
     toName: "Primary Care Ctr",
     fromCoord: [53.4273, -7.9368],
@@ -75,7 +74,7 @@ export const ATHLONE_PRESETS: readonly AthlonePreset[] = [
   },
   {
     id: "466",
-    label: "466 · Athlone → Ballymahon",
+    label: "Station – Ballymahon",
     fromName: "Athlone Stn",
     toName: "Ballymahon",
     fromCoord: [53.4273, -7.9368],
@@ -156,90 +155,18 @@ export function estimateBoard(pack: BusPack, deps: BusDeparture[], now: Date, ba
   });
 }
 
-/** Compact p10–p90 arrival window indicator for bus cards (#264). */
-function BusArrivalWindow({
-  arriveS,
-  scheduledArriveS,
-  range,
-}: {
-  arriveS: number;
-  scheduledArriveS: number;
-  range: [number, number];
-}) {
-  const [lo, hi] = range;
-  if (!(hi > lo)) return null;
-  const span = Math.max(60, Math.max(hi, scheduledArriveS) - Math.min(lo, scheduledArriveS));
-  const minS = Math.min(lo, scheduledArriveS);
-  const pct = (s: number) => `${Math.max(0, Math.min(100, ((s - minS) / span) * 100))}%`;
-  return (
-    <div className="arrival-window" aria-label={`Expected arrival window ${clock(lo)} to ${clock(hi)}`}>
-      <span className="muted" style={{ fontSize: "0.78rem" }}>
-        Window {clock(lo)}–{clock(hi)}
-      </span>
-      <span
-        className="window-bar"
-        aria-hidden
-        style={{
-          position: "relative",
-          display: "inline-block",
-          width: 72,
-          height: 6,
-          borderRadius: 3,
-          background: "color-mix(in srgb, var(--fg, #F4F4F6) 12%, transparent)",
-          marginLeft: 8,
-          verticalAlign: "middle",
-        }}
-      >
-        <span
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: pct(lo),
-            right: `${100 - Math.max(0, Math.min(100, ((hi - minS) / span) * 100))}%`,
-            borderRadius: 3,
-            background: "var(--accent, #22D3EE)",
-            opacity: 0.45,
-          }}
-        />
-        <span
-          title="Timetable"
-          style={{
-            position: "absolute",
-            top: -1,
-            bottom: -1,
-            left: pct(scheduledArriveS),
-            width: 2,
-            background: "var(--muted, #94A3B8)",
-          }}
-        />
-        <span
-          title="Expected"
-          style={{
-            position: "absolute",
-            top: -1,
-            left: pct(arriveS),
-            width: 8,
-            height: 8,
-            marginLeft: -4,
-            borderRadius: "50%",
-            background: "var(--accent, #22D3EE)",
-          }}
-        />
-      </span>
-    </div>
-  );
-}
-
-/** Times (live ones get a green dot, the timetable time struck through), route and where it goes. */
+/** One bus: times, route, where it goes and when it's likely to get there. Tap for more. */
 export function BusCard({
   d,
   est,
   arriveRange,
   pack,
   onOpenMap,
+  said,
 }: {
   d: BusDeparture;
+  /** Its route and where it goes are the same on every row, and stand over the list. */
+  said?: boolean;
   est: RealWorldEstimate;
   arriveRange?: [number, number];
   pack: BusPack;
@@ -249,159 +176,70 @@ export function BusCard({
   const nowS = secondsSinceMidnight(new Date(now));
   const stale = d.feedStale || (!!d.feedAt && now - d.feedAt > 300_000);
   const feedLive = !stale && (d.departDelayS !== null || d.arriveDelayS !== null);
-  const live = feedLive || est.source === "gps" || est.source === "gps+live";
+  const gps = est.source === "gps" || est.source === "gps+live";
+  const live = feedLive || gps;
   const depDelay = feedLive ? (d.departDelayS ?? 0) : est.source === "gps" ? est.delayS : 0;
   const arrDelay = feedLive ? (d.arriveDelayS ?? d.departDelayS ?? 0) : est.source === "gps" ? est.delayS : 0;
   const gone = d.canceled || d.skipped;
+  const arriveS = d.arriveS + arrDelay;
+  const [lo, hi] = arriveRange ?? [0, 0];
+  const range = !gone && hi > lo;
   return (
-    <li className={`card ${gone ? "bad" : delayTone(live ? arrDelay / 60 : null)}`}>
-      <Times
-        departS={d.departS + depDelay}
-        arriveS={d.arriveS + arrDelay}
-        scheduledDepartS={d.departS}
-        scheduledArriveS={d.arriveS}
-        nowS={gone || stale ? undefined : nowS}
-        live={live}
-      />
-      <div className="chips">
-        <span className={`route${d.route === "A1" ? " r-a1" : d.route === "A2" ? " r-a2" : ""}`}>{d.route}</span>
-        <span className="muted">{d.headsign}</span>
-        {est.source === "gps" && <Chip tone="good">GPS-tracked</Chip>}
-        {gone && <Chip tone="bad">{d.canceled ? "Cancelled" : "Stop not served"}</Chip>}
-      </div>
-      {!gone && arriveRange && (
-        <BusArrivalWindow arriveS={d.arriveS + arrDelay} scheduledArriveS={d.arriveS} range={arriveRange} />
-      )}
-      {!gone && <LiveLine pack={pack} d={d} target="board" />}
-      {!gone && onOpenMap && (
-        <div className="bus-card-actions">
-          <button
-            className="small-btn"
-            onClick={() => onOpenMap({ mode: "focus-bus", tripId: d.tripId, route: d.route, ts: Date.now() })}
-          >
-            <Icon name="map" size={14} /> Show on map
-          </button>
-          <button
-            className="small-btn"
-            onClick={() =>
-              onOpenMap({ mode: "onboard", tripId: d.tripId, route: d.route, serviceDate: d.serviceDate, ts: Date.now() })
-            }
-          >
-            <Icon name="bus" size={14} /> I’m on this bus
-          </button>
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** A1 / A2 town route summary cards with scheduled + live headway (#219) and timing-point grid trigger (#220). */
-function TownRouteCards({
-  pack,
-  liveBuses,
-  nowMs,
-  onOpenGrid,
-}: {
-  pack: BusPack;
-  liveBuses: LiveBusOnMap[];
-  nowMs: number;
-  onOpenGrid: (route: string) => void;
-}) {
-  const summaries = useMemo(() => {
-    const routes = ["A1", "A2"] as const;
-    const liveInput: RouteLiveBus[] = liveBuses
-      .filter((b) => (b.route === "A1" || b.route === "A2") && b.hasGps && !b.canceled)
-      .map((b) => ({
-        tripId: b.tripId,
-        route: b.route,
-        headsign: b.headsign,
-        stops: b.stops,
-        alongM: b.estimate.alongM ?? 0,
-        shape: b.shape,
-      }));
-    const hw = liveHeadways(liveInput, {
-      headwayMin: (r, h) => scheduledHeadwayMin(pack, r, h, nowMs),
-    });
-
-    return routes.map((routeName) => {
-      const headsigns = new Set<string>();
-      for (const [, ri, , h] of pack.trips) {
-        if (pack.routes[ri]?.[1] === routeName && h) headsigns.add(h);
+    <DepartureRow
+      departS={d.departS + depDelay}
+      arriveS={arriveS}
+      scheduledDepartS={d.departS}
+      scheduledArriveS={d.arriveS}
+      nowS={gone || stale ? undefined : nowS}
+      live={live && !gone}
+      gone={gone}
+      badge={said ? undefined : <RouteBadge route={d.route} />}
+      to={said ? undefined : d.headsign}
+      status={
+        gone ? <span className="bad">{d.canceled ? "Cancelled" : "Stop not served"}</span> : range ? `Usually ${clock(lo)}–${clock(hi)}` : null
       }
-      const schedGaps = [...headsigns]
-        .map((h) => scheduledHeadwayMin(pack, routeName, h, nowMs))
-        .filter((v): v is number => v !== null);
-      const schedMin = schedGaps.length ? Math.round(Math.min(...schedGaps)) : null;
-
-      const routeHw = hw.filter((x) => x.route === routeName);
-      const tracked = routeHw.reduce((s, x) => s + x.buses.length, 0);
-      const liveGaps = routeHw.flatMap((x) => x.buses.map((b) => b.gapAheadMin).filter((g): g is number => g !== null));
-      const liveMin = liveGaps.length ? Math.round(liveGaps.reduce((s, g) => s + g, 0) / liveGaps.length) : null;
-
-      return {
-        route: routeName,
-        schedText: schedMin !== null ? `every ~${schedMin} min now` : "Scheduled service",
-        liveText:
-          liveMin !== null
-            ? `Live: every ${liveMin} min · ${tracked} tracked`
-            : tracked > 0
-              ? `Live: ${tracked} tracked`
-              : null,
-      };
-    });
-  }, [pack, liveBuses, nowMs]);
-
-  return (
-    <div className="town-route-cards" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
-      {summaries.map((s) => (
-        <div key={s.route} className="card" style={{ padding: "10px 12px", display: "grid", gap: 4 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-            <span className={`route ${s.route === "A1" ? "r-a1" : "r-a2"}`}>{s.route}</span>
-            <button className="small-btn" onClick={() => onOpenGrid(s.route)}>
-              Timetable
-            </button>
-          </div>
-          <small className="muted">{s.schedText}</small>
-          {s.liveText && <small style={{ color: "var(--good, #34D399)" }}>{s.liveText}</small>}
-        </div>
-      ))}
-    </div>
+    >
+      {!gone && (range || onOpenMap) && (
+        <>
+          <LiveLine pack={pack} d={d} target="board" />
+          {range && (
+            <div className="likely">
+              <ArrivalWindowBar lo={(lo - d.arriveS) / 60} mid={arrDelay / 60} hi={(hi - d.arriveS) / 60} scheduledS={d.arriveS} />
+              <p>
+                8 times in 10 it arrives between {clock(lo)} and {clock(hi)}. {live ? "Uses its live position." : "Not tracked yet."}
+              </p>
+            </div>
+          )}
+          {onOpenMap && (
+            <div className="bus-card-actions">
+              <button
+                className="small-btn"
+                onClick={() => onOpenMap({ mode: "focus-bus", tripId: d.tripId, route: d.route, ts: Date.now() })}
+              >
+                <Icon name="map" size={14} /> Show on map
+              </button>
+              <button
+                className="small-btn"
+                onClick={() =>
+                  onOpenMap({ mode: "onboard", tripId: d.tripId, route: d.route, serviceDate: d.serviceDate, ts: Date.now() })
+                }
+              >
+                <Icon name="bus" size={14} /> I’m on this bus
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </DepartureRow>
   );
 }
 
-export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) => void }) {
-  const [pack, setPack] = useState<BusPack | null>(null);
-  const [bands, setBands] = useState<BusBands | null>(null);
+export function BusView({ onOpenMap, all }: { onOpenMap?: (intent: MapLaunchIntent) => void; /** Opens the list of every route. */ all?: ReactNode }) {
+  const pack = useBundlePart("pack", loadPack);
+  const bands = useBundlePart("bands", loadBands);
   const [route, setRoute] = useState(busPrefs.get);
   const [routeFilter, setRouteFilter] = useState<string>(() => load<string>(ROUTE_FILTER_KEY, "ALL"));
-  const [gridRoute, setGridRoute] = useState<string | null>(null);
-  const [liveBuses, setLiveBuses] = useState<LiveBusOnMap[]>([]);
   const [viaSuggestions, setViaSuggestions] = useState<PlannedJourney[]>([]);
-  const nowMs = useNow();
-
-  useEffect(() => {
-    void loadPack().then(setPack);
-    void loadBands().then(setBands).catch(() => {});
-  }, []);
-
-  // Refresh live radar buses for A1/A2 headway cards (#219).
-  useEffect(() => {
-    if (!pack) return;
-    let alive = true;
-    const loadRadar = () => {
-      void fetchRadarSnapshot({ pack, bands })
-        .then((snap) => {
-          if (alive) setLiveBuses(snap.buses);
-        })
-        .catch(() => {});
-    };
-    loadRadar();
-    const id = setInterval(loadRadar, LIVE_REFRESH_MS);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [pack, bands]);
 
   const groups = useMemo(() => (pack ? groupStops(pack) : []), [pack]);
 
@@ -413,7 +251,8 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
       const to = groups.find((g) => g.key === route.to);
       if (!from || !to || from === to) return { rows: [] as BoardRow[], warning: null as string | null };
       const now = new Date();
-      const deps = busDepartures(pack, from, to, now, 720, 120);
+      // To the end of tomorrow, as on the map: in the evening the next bus is often a day away.
+      const deps = busDepartures(pack, from, to, now, 2880 - now.getHours() * 60 - now.getMinutes(), 120).slice(0, 40);
       try {
         const live = upcomingBuses(await withLiveDelays(deps, 8000, { pack }), now).slice(0, 12);
         // #031: an old feed keeps the board (and fresh buses) instead of wiping it.
@@ -451,7 +290,7 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
       from: { id: `stop:${from.key}`, name: from.name, subtitle: "Bus stop", kind: "stop", lat: fs[2], lon: fs[3], stopGroupKey: from.key },
       to: { id: `stop:${to.key}`, name: to.name, subtitle: "Bus stop", kind: "stop", lat: ts[2], lon: ts[3], stopGroupKey: to.key },
       pack,
-      liveBuses,
+      liveBuses: [],
       traffic: [],
       bands,
       maxResults: 4,
@@ -467,27 +306,9 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
     return () => {
       alive = false;
     };
-  }, [pack, data, groups, route, liveBuses, bands]);
+  }, [pack, data, groups, route, bands]);
 
   if (!pack) return <Skeleton cards={3} lines={2} label="Loading timetable" />;
-
-  if (gridRoute) {
-    const liveDelayMap = new Map<string, number>();
-    for (const b of liveBuses) {
-      if (b.route === gridRoute && b.estimate.source !== "timetable") liveDelayMap.set(b.tripId, b.estimate.delayS);
-    }
-    return (
-      <section>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-          <button className="small-btn" onClick={() => setGridRoute(null)}>
-            Back to buses
-          </button>
-          <span className="muted">{gridRoute} next 2 h timing points</span>
-        </div>
-        <RouteTimetable pack={pack} now={nowMs} live={liveDelayMap} routes={[gridRoute]} />
-      </section>
-    );
-  }
 
   const stopOptions = groups.map((g) => [g.key, g.name] as const);
   const picker = (key: "from" | "to") => (
@@ -504,17 +325,16 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
   const activeFilter = routeFilter !== "ALL" && servingRoutes.includes(routeFilter) ? routeFilter : "ALL";
   const visibleRows = (data?.rows ?? [])
     .filter((r) => activeFilter === "ALL" || r.d.route === activeFilter)
-    .slice(0, 6);
+    .slice(0, 10);
 
   const selectFilter = (r: string) => {
     setRouteFilter(r);
     save(ROUTE_FILTER_KEY, r);
   };
 
+  const sameBus = visibleRows.length > 1 && visibleRows.every(({ d }) => d.route === visibleRows[0].d.route && d.headsign === visibleRows[0].d.headsign);
   return (
     <section>
-      <TownRouteCards pack={pack} liveBuses={liveBuses} nowMs={nowMs} onOpenGrid={setGridRoute} />
-
       <RouteBar
         from={picker("from")}
         to={picker("to")}
@@ -523,6 +343,7 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
       />
 
       <div className="choices" aria-label="Quick Athlone routes">
+        {all}
         {ATHLONE_PRESETS.map((p) => {
           const resolved = resolvePresetStops(groups, pack, p);
           if (!resolved) return null;
@@ -542,7 +363,7 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
       {servingRoutes.length > 1 && (
         <div className="choices" aria-label="Filter by route">
           <button className={activeFilter === "ALL" ? "on" : ""} onClick={() => selectFilter("ALL")}>
-            All routes
+            Any bus
           </button>
           {servingRoutes.map((r) => (
             <button key={r} className={activeFilter === r ? "on" : ""} onClick={() => selectFilter(r)}>
@@ -570,10 +391,10 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
       ) : (
         data &&
         (visibleRows.length === 0 ? (
-          <div className="empty-state" style={{ display: "grid", justifyItems: "center", gap: 10, padding: "18px 12px", textAlign: "center" }}>
+          <div className="empty">
             <BrandLogo variant="mono" size={28} label="" />
-            <p className="notice" style={{ margin: 0 }}>
-              No direct buses in the next 12 h
+            <p className="muted">
+              No direct buses today or tomorrow
             </p>
             {viaSuggestions.length > 0 && (
               <div style={{ width: "100%", textAlign: "left", display: "grid", gap: 8 }}>
@@ -591,9 +412,7 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
                         </div>
                         <div className="chips">
                           {transit.map((l, idx) => (
-                            <span key={idx} className={`route${l.label === "A1" ? " r-a1" : l.label === "A2" ? " r-a2" : ""}`}>
-                              {l.label}
-                            </span>
+                            <RouteBadge key={idx} route={l.label} />
                           ))}
                           {transit.length >= 2 && <span className="muted">via {transit[0].toName}</span>}
                         </div>
@@ -605,18 +424,24 @@ export function BusView({ onOpenMap }: { onOpenMap?: (intent: MapLaunchIntent) =
             )}
           </div>
         ) : (
-          <ul>
-            {visibleRows.map(({ d, est, arriveRange }) => (
+          <>
+          {sameBus && <p className="deps-way"><RouteBadge route={visibleRows[0].d.route} />to {visibleRows[0].d.headsign}</p>}
+          <ul className="deps">
+            {visibleRows.map(({ d, est, arriveRange }, i) => (
+              <Fragment key={`${d.tripId}-${d.serviceDate}-${d.fromSeq}`}>
+              <DayBreak s={d.departS} prevS={visibleRows[i - 1]?.d.departS} />
               <BusCard
-                key={`${d.tripId}-${d.serviceDate}-${d.fromSeq}`}
                 d={d}
                 est={est}
                 arriveRange={arriveRange}
                 pack={pack}
                 onOpenMap={onOpenMap}
+                said={sameBus}
               />
+              </Fragment>
             ))}
           </ul>
+          </>
         ))
       )}
     </section>

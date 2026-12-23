@@ -6,26 +6,26 @@ Covers master-plan items **#150** (60 fps map protocol), **#193** (Android batte
 
 | Metric / Rule | Target / Limit | Enforcement |
 |---|---|---|
-| Pan with 60 live markers | p95 frame ≤ 16.7 ms (60 fps) | `VehicleLayer` keyed diffing (#110), `L.canvas` vectors (#113), pan-time solid-tint swap (#251) |
+| Pan with 60 live markers | p95 frame ≤ 16.7 ms (60 fps) | `VehicleLayer` keyed diffing (#110), `L.canvas` vectors (#113), opaque panels, so nothing behind them is blurred |
 | Sheet fling & island morph | p95 frame ≤ 16.7 ms | Single `frameLoop.ts` (#234) + `spring.ts` (#232) |
-| Simultaneously blurred layers | ≤ 3 (top bar, sheet, dock) | Modals use solid scrim; glass disabled during pan (`html.map-moving`) |
-| Max `backdrop-filter` blur | ≤ 12 px | `.glass` 12 px, `.glass-frost` 10 px (#248–#249) |
-| Animated properties | `transform` and `opacity` only | No layout reads/writes in rAF; `will-change` only while actively animating |
+| `backdrop-filter` layers | none | Panels are opaque ([design.md](design.md)) |
+| Animation at rest | none | `mapEngine.test.tsx` rejects `infinite` animations in `styles.css` |
+| Animated properties | `transform` and `opacity`; `height` only when a row opens (`Collapse.tsx`, ≤ 380 ms) | No layout reads/writes in rAF; `will-change` only while actively animating |
 | Map DOM node count (60 buses) | < 300 nodes | Vectors on Canvas, ≤ 3 SVG halos in dedicated `halo` pane (#113) |
-| Frame-time probe threshold | p90 > 24 ms in glass-on window → `html.lowfx` | `perfMode.ts` (#252), 3 s non-pan sample window, 60 s fallback |
+| Frame-time probe threshold | p90 > 24 ms at rest → `html.lowfx` | `perfMode.ts` (#252), 3 s non-pan sample window, 60 s fallback |
 
 ### 60 fps Verification Procedure (Remote DevTools on Android WebView)
 
 1. Connect an Android device (include a 3–4 GB RAM mid-range handset) with USB debugging and open `chrome://inspect`.
 2. Load the map tab with 60 active markers (real Midlands feed or golden replay fixture).
 3. Record a 10 s Chrome Performance trace for each scenario:
-   - **Pan & pinch-zoom** across Athlone with 60 markers (`html.map-moving` must remove `backdrop-filter` and show zero backdrop re-rasterization).
-   - **BottomSheet fling** (collapsed → half → expanded → collapsed).
+   - **Pan & pinch-zoom** across Athlone with 60 markers.
+   - **BottomSheet fling** (folded → half → full → folded).
    - **LiveIsland morph** (compact ↔ expanded) and pan-time edge-pill collapse.
 4. Repeat on the 3–4 GB device with `html.lowfx` toggled off and on (and verify `perfMode.ts` auto-selects `lowfx` when p90 > 24 ms).
 5. Confirm:
    - p95 frame time ≤ 16.7 ms (≥ 55 fps during fast pan).
-   - ≤ 3 blurred compositor layers at rest, 0 during pan.
+   - No blurred compositor layers.
    - 0 rAF callbacks when idle (`frameLoop.ts` stops when all springs rest and tab is hidden).
 
 ## 2. Android Battery Protocol (#193)

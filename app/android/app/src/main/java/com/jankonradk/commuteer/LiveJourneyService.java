@@ -1,6 +1,7 @@
 package com.jankonradk.commuteer;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -41,6 +42,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -216,6 +218,7 @@ public class LiveJourneyService extends Service {
             || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    @SuppressLint("MissingPermission") // startForegroundTyped checked it; a late refusal is caught
     private void startLocation() {
         try {
             locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
@@ -599,7 +602,9 @@ public class LiveJourneyService extends Service {
     }
 
     private static String hm(long ms) {
-        return new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(ms));
+        SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.UK);
+        f.setTimeZone(TimeZone.getTimeZone("Europe/Dublin")); // timetable time, as in the app
+        return f.format(new Date(ms));
     }
 
     private static String status(Leg l) {

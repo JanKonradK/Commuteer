@@ -196,7 +196,7 @@ function Rail({ position, count }: { position: number; count: number }) {
         ref={node}
         className="ride-node"
         data-y={y}
-        style={{ position: "absolute", left: -6, top: -7, width: 14, height: 14, borderRadius: 7, background: "var(--orchid, #C77DFF)", boxShadow: "0 0 0 3px rgb(199 125 255 / .25)" }}
+        style={{ position: "absolute", left: -6, top: -7, width: 14, height: 14, borderRadius: 7, background: "var(--fg)", boxShadow: "0 0 0 3px rgb(109 181 255 / .25)" }}
       />
     </span>
   );

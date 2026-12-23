@@ -8,7 +8,7 @@ const config: CapacitorConfig = {
   // system splash is never followed by a second, web-drawn logo (#322).
   appendUserAgent: "CommuteerApp",
   // Obsidian behind the web view: no white frame before the first paint.
-  backgroundColor: "#0B0B10",
+  backgroundColor: "#0C1018",
   plugins: {
     // Route fetch() through Android's native networking: no CORS, so the app
     // can call the Irish Rail API directly without a server in between.

@@ -1,23 +1,18 @@
-// Uncertainty legend (#116): a popover from the layers control explaining every mark the map
-// uses for "how sure are we" — so a dashed pill or a corridor never needs guessing.
-
-import { useBackLayer } from "../lib/backStack";
+// Every mark the map uses for "how sure are we" (#116), shown under the layer switches.
 
 export const LEGEND_ITEMS = [
-  { swatch: "live", label: "Solid pill = live GPS" },
-  { swatch: "est", label: "Hollow dashed pill = estimate (no GPS)" },
-  { swatch: "halo", label: "Halo = where it could be now (± radius)" },
-  { swatch: "corridor", label: "Corridor = 50% / 90% along the route" },
-  { swatch: "traffic-live", label: "Solid traffic = live bus probes" },
-  { swatch: "traffic-typical", label: "Dashed traffic = typical for this time" },
+  { swatch: "live", label: "Filled label: live GPS. The number is minutes late." },
+  { swatch: "est", label: "Outlined label: estimated from the timetable" },
+  { swatch: "halo", label: "Circle: where it could be right now" },
+  { swatch: "corridor", label: "Band: the stretch of road it is likely on" },
+  { swatch: "traffic-live", label: "Solid road: slow now, measured from buses" },
+  { swatch: "traffic-typical", label: "Dashed road: usually slow at this time" },
 ] as const;
 
-export function MapLegend(props: { open: boolean; onClose: () => void }) {
-  useBackLayer(props.open, props.onClose);
-  if (!props.open) return null;
+export function MapLegend() {
   return (
-    <div className="map-legend" role="dialog" aria-label="Map legend">
-      <h3>What the map shows</h3>
+    <div className="map-legend">
+      <h3>What the marks mean</h3>
       <ul>
         {LEGEND_ITEMS.map((i) => (
           <li key={i.swatch}>
@@ -26,18 +21,6 @@ export function MapLegend(props: { open: boolean; onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <button type="button" className="small-btn" onClick={props.onClose}>
-        Close
-      </button>
     </div>
-  );
-}
-
-/** Button for the layers control that toggles the legend. */
-export function MapLegendButton(props: { open: boolean; onToggle: () => void }) {
-  return (
-    <button type="button" className="small-btn" aria-expanded={props.open} aria-haspopup="dialog" onClick={props.onToggle}>
-      Legend
-    </button>
   );
 }

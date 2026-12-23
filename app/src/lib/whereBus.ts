@@ -3,6 +3,7 @@
 
 import type { BusPack, BusVehicle } from "./buses";
 import { memoTrip, tripStopSchedule } from "./packIndex";
+import { type LatLon, projectPointToPolyline } from "./polyline";
 
 export interface TripStop { name: string; seq: number; lat: number; lon: number }
 
@@ -97,11 +98,22 @@ export function whereBus(
   };
 }
 
+/** Further from its road than this, it is not on it. */
+const OFF_ROAD_M = 250;
+/** Measured from the road it takes, when that is known: roads bend far from the straight line between two stops. */
+export function onItsRoad(w: BusWhere, at: { lat: number; lon: number }, road: readonly LatLon[] | null | undefined): BusWhere {
+  const near = road && road.length > 1 ? projectPointToPolyline([at.lat, at.lon], road) : null;
+  return near ? { ...w, offRoute: near.offsetM > OFF_ROAD_M } : w;
+}
+
 /** "At Moate · 3 stops away", "Heading to Ballymahon · your stop is next". */
-export function whereText(w: BusWhere, target: "board" | "alight"): string {
+export function whereText(w: BusWhere, target: "board" | "alight" | "end"): string {
   if (w.offRoute) return "Off the usual route";
   const here = w.atStop ? `At ${w.atStop.name}` : w.next ? `Heading to ${w.next.name}` : "At the last stop";
   const n = w.stopsTo;
+  // A bus you only look at: its last stop is not yours.
+  if (target === "end" && n <= 0) return "At the last stop";
+  if (target === "end" && n === 1 && !w.atStop) return `${here}, the last stop`;
   if (n < 0) return target === "board" ? `${here} · passed your stop` : `${here} · past your stop`;
   if (n === 0) return target === "board" ? "At your stop now" : "At your stop";
   if (n === 1 && !w.atStop) return `${here} · your stop is next`;

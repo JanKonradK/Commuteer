@@ -1,13 +1,15 @@
 // Shared UI pieces: auto-refresh, the route bar with refresh, and a two-time trip line.
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Odometer } from "./components/Odometer";
 import { Icon, type IconName } from "./icons";
 import { fmtCountdown } from "./lib/format";
+import { dublinParts, secondsIntoDay } from "./lib/serviceClock";
 import { clock } from "./lib/predict";
+import { hapticSelect } from "./lib/haptics";
+import { isReducedMotion } from "./motion/useReducedMotion";
 
 export const REFRESH_MS = 60_000;
-/** Live bus data refreshes every 30 s on the server, so buses near you check that often. */
+/** Live bus data refreshes every 60 s on the server; checking every 30 s picks it up soon after. */
 export const LIVE_REFRESH_MS = 30_000;
 
 const visible = () => document.visibilityState !== "hidden";
@@ -148,13 +150,15 @@ export function useAutoRefresh<T>(load: () => Promise<T>, deps: unknown[], inter
     restart.current?.();
   }, [intervalMs]);
 
-  return { data, at, loading, error, refresh: run, setData, refreshing: loading && data !== null };
+  // What was loaded for another key is never shown under the new one, not even for one frame.
+  const own = lastKey.current === resetKey ? data : null;
+  return { data: own, at, loading, error, refresh: run, setData, refreshing: loading && own !== null };
 }
 
 /** "09:05" from a timestamp, in the same 24-hour style as every other time in the app. */
 export function wallClock(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const d = dublinParts(ms);
+  return `${String(d.hour).padStart(2, "0")}:${String(d.minute).padStart(2, "0")}`;
 }
 
 /** "Updated 09:05", or a warning when the last refresh failed. */
@@ -192,12 +196,31 @@ export function RefreshButton(props: { loading: boolean; onRefresh: () => void }
 
 /** The From / swap / To box at the top of a screen, with an optional button beside it (refresh). */
 export function RouteBar(props: { from: ReactNode; to?: ReactNode; onSwap: () => void; side?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [turns, setTurns] = useState(0);
+  const swap = () => {
+    props.onSwap();
+    setTurns((t) => t + 1);
+    void hapticSelect();
+    if (isReducedMotion()) return;
+    // The two names trade places: each starts where the other was.
+    requestAnimationFrame(() => {
+      const [a, b] = [box.current?.firstElementChild, box.current?.lastElementChild] as (HTMLElement | null | undefined)[];
+      if (!a?.animate || !b) return;
+      const d = b.offsetTop - a.offsetTop;
+      const timing = { duration: 460, easing: "cubic-bezier(0.3, 1.35, 0.5, 1)" };
+      a.animate([{ transform: `translateY(${d}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], timing);
+      b.animate([{ transform: `translateY(${-d}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], timing);
+    });
+  };
   return (
     <div className={`routebar ${props.side ? "" : "solo"}`}>
-      <div className={`route-box ${props.to ? "" : "single"}`}>
+      <div ref={box} className={`route-box ${props.to ? "" : "single"}`}>
         {props.from}
-        <button className="icon-button swap" aria-label="Swap direction" onClick={props.onSwap}>
-          <Icon name="swap" size={18} />
+        <button className="icon-button round swap" aria-label="Swap direction" onClick={swap}>
+          <span className="swap-rotor" style={{ transform: `rotate(${turns * 180}deg)` }}>
+            <Icon name="swap" size={22} />
+          </span>
         </button>
         {props.to}
       </div>
@@ -259,7 +282,7 @@ export function countdown(seconds: number): string {
 }
 
 export function secondsSinceMidnight(d = new Date()): number {
-  return (d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds();
+  return Math.floor(secondsIntoDay(d)); // Irish time, like the timetable, wherever the phone is
 }
 
 /** "in 12 min / 09:10 ——→ 09:55": the countdown is the only label it needs. */
@@ -281,7 +304,7 @@ export function Times(props: {
             {props.departLabel}
             {props.nowS !== undefined && (
               <span className={`countdown${props.departS - props.nowS <= 10 * 60 ? " urgent" : ""}`}>
-                <Odometer value={fmtCountdown(props.departS - props.nowS)} />
+                {fmtCountdown(props.departS - props.nowS)}
               </span>
             )}
           </small>
@@ -341,7 +364,7 @@ export function StatusBanner(props: {
   const time = props.at ? wallClock(props.at) : "";
   return (
     <div className={`status-banner ${offline ? "offline" : "source-error"}`} role="status">
-      <Icon name={offline ? "radar" : "alert"} size={16} />
+      <Icon name={offline ? "offline" : "alert"} size={16} />
       <span className="status-banner-text">
         {offline
           ? time

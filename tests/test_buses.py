@@ -119,12 +119,13 @@ def test_build_pack_keeps_regional_bus_journeys(tmp_path: Path) -> None:
     _write_gtfs(gtfs)
     pack = build_pack(gtfs, radius_km=40, start=date(2026, 10, 26), days=7)
 
-    assert [s[1] for s in pack["stops"]] == ["Athlone Stn", "Ballymahon"]  # Cavan is too far
+    assert [s[1] for s in pack["stops"]] == ["Athlone Stn", "Ballymahon", "Cavan Bus Stn"]
     assert [t[0] for t in pack["trips"]] == ["T1"]  # T2 never runs; T3 is a train
     _, route, service, headsign, calls = pack["trips"][0]
     assert pack["routes"][route][1] == "466" and headsign == "Cavan"
     assert pack["services"][service] == "1111100"
-    assert calls == [[0, 1, 450, 450], [1, 4, 476, 476]]
+    # Every stop to the end of the route, also past 40 km.
+    assert calls == [[0, 1, 450, 450], [1, 4, 476, 476], [2, 13, 572, 572]]
 
 
 def test_vehicle_positions_match_history_decoder() -> None:
@@ -301,6 +302,84 @@ def test_pack_without_shapes_still_works(tmp_path: Path) -> None:
     pack, shapes = build_bundle(gtfs, radius_km=40, start=date(2026, 10, 26), days=7)
     assert pack["routes"][0][3:] == ["", ""]
     assert len(pack["trips"][0]) == 5 and shapes["shapes"] == []
+
+
+def _write_long_route(path: Path) -> None:
+    """Dublin - Athlone - Galway: only Athlone is local, and Dublin is pick-up only."""
+    files = {
+        "agency.txt": "agency_id,agency_name\nCL,Citylink\nIR,Irish Rail\n",
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+            "R763,CL,763,,3\nFAR,CL,1,,3\n"
+            "RAIL,IR,rail,Dublin - Galway - Outbound - Outbound,2\n"
+        ),
+        "stops.txt": (
+            "stop_id,stop_name,stop_lat,stop_lon\nDUB,Dublin,53.3464,-6.2924\n"
+            "LUC,Lucan,53.35,-6.45\nATH,Athlone,53.4268,-7.9352\nGAL,Galway,53.2737,-9.047\n"
+        ),
+        "trips.txt": (
+            "route_id,service_id,trip_id,trip_headsign,shape_id,trip_short_name\n"
+            "R763,WK,B1,Galway,,\nFAR,WK,B2,Lucan,,\nRAIL,WK,T1,Galway,,A703\n"
+        ),
+        "stop_times.txt": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n"
+            "B1,08:00:00,08:00:00,DUB,1,0,1\nB1,08:20:00,08:20:00,LUC,2,0,1\n"
+            "B1,09:30:00,09:30:00,ATH,3,0,0\nB1,10:40:00,10:40:00,GAL,4,1,0\n"
+            "B2,08:00:00,08:00:00,DUB,1,0,0\nB2,08:20:00,08:20:00,LUC,2,0,0\n"
+            "T1,07:00:00,07:00:00,DUB,1,0,1\nT1,08:20:00,08:21:00,ATH,2,0,0\n"
+            "T1,09:20:00,09:20:00,GAL,3,1,0\n"
+        ),
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
+            "WK,1,1,1,1,1,0,0,20260101,20271231\n"
+        ),
+        "calendar_dates.txt": "service_id,date,exception_type\n",
+    }
+    with zipfile.ZipFile(path, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+
+
+def test_local_buses_keep_every_stop_and_their_boarding_rules(tmp_path: Path) -> None:
+    gtfs = tmp_path / "gtfs.zip"
+    _write_long_route(gtfs)
+    pack = build_pack(gtfs, radius_km=40, start=date(2026, 10, 26), days=7)
+    assert [t[0] for t in pack["trips"]] == ["B1"]  # B2 never comes near Athlone
+    names = [pack["stops"][c[0]][1] for c in pack["trips"][0][4]]
+    assert names == ["Dublin", "Lucan", "Athlone", "Galway"]
+    rules = [c[5] if len(c) > 5 else 0 for c in pack["trips"][0][4]]
+    assert rules == [0, 2, 0, 0]  # Lucan: no getting off; the ends need no rule
+
+
+def test_rail_pack_has_every_train_with_its_number(tmp_path: Path) -> None:
+    from commuteer.buses.pack import build_rail
+
+    gtfs = tmp_path / "gtfs.zip"
+    _write_long_route(gtfs)
+    rail = build_rail(gtfs, start=date(2026, 10, 26), days=7)
+    assert [t[0] for t in rail["trips"]] == ["T1"] and rail["codes"] == ["A703"]
+    assert rail["routes"][0][1] == "Dublin \N{EN DASH} Galway"
+    assert rail["services"] == ["1111100"]
+    assert rail["trips"][0][4][1][2:4] == [500, 501]  # arrives 08:20, leaves 08:21
+
+
+def test_app_timetable_publishes_buses_and_trains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from commuteer.collector import handlers
+    from commuteer.collector.storage import LocalSink
+
+    gtfs = tmp_path / "gtfs.zip"
+    _write_long_route(gtfs)
+    sink = LocalSink(tmp_path / "s3")
+    sink.put("bronze/gtfs_static/date=2026-10-26/GTFS_All_x.zip", gtfs.read_bytes())
+    sink.put(handlers.MANIFEST_KEY, b'{"bands": {"version": "b"}}')
+    monkeypatch.setattr(handlers, "_sink", lambda: sink)
+    monkeypatch.setattr(handlers, "Path", lambda _: tmp_path / "work.zip")
+    out = handlers.app_timetable({"date": "2026-10-26"}, None)
+    assert out["bus_trips"] == 1 and out["train_trips"] == 1
+    manifest = json.loads(sink.get(handlers.MANIFEST_KEY))
+    assert set(manifest) == {"bands", "pack", "shapes", "rail"}
 
 
 def test_shapes_budget_is_enforced(tmp_path: Path) -> None:

@@ -35,7 +35,7 @@ export function Ring({
   size = 40,
   strokeWidth = 4,
   color = "currentColor",
-  trackColor = "rgb(255 255 255 / 0.12)",
+  trackColor = "rgb(255 255 255 / 0.28)",
   label,
   valueText,
   children,

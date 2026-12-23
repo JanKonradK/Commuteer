@@ -1,7 +1,6 @@
 // Bus departures from the offline Midlands timetable pack, plus live delays.
 // The pack is built by `commuteer-buses pack` (src/commuteer/buses/pack.py).
 
-import { resolveRouteColor } from "../brand";
 import { tripById, tripStopSchedule } from "./packIndex";
 import { acceptFix, feedClockSkew, serverDateMs, setFeedClockSkewMs, tripFixWindow } from "./realWorld";
 import { addDays, compactDate, packDay, secondsIntoDay, serviceDateOf, serviceSeconds } from "./serviceClock";
@@ -12,8 +11,14 @@ const MAX_FEED_AGE_S = 5 * 60;
 
 /** id, short name, operator, and (format /2, #106/#109) official route_color / route_text_color ("" = unset). */
 export type PackRoute = [string, string, string, string?, string?];
-/** stop index, sequence, arrive_min, depart_min, and (format /2) metres along the trip's shape. */
-export type PackCall = [number, number, number, number, number?];
+/**
+ * stop index, sequence, arrive_min, depart_min, and (format /2) metres along the trip's shape,
+ * then boarding rules: 1 = no boarding here, 2 = no getting off here (3 = neither).
+ */
+export type PackCall = [number, number, number, number, (number | null)?, number?];
+
+export const canBoard = (c: PackCall): boolean => !((c[5] ?? 0) & 1);
+export const canAlight = (c: PackCall): boolean => !((c[5] ?? 0) & 2);
 /** trip_id, route index, service index, headsign, calls, and (format /2) index into bus-shapes.json. */
 export type PackTripTuple = [string, number, number, string, PackCall[], number?];
 
@@ -135,19 +140,6 @@ export function servicePackDay(pack: BusPack, dayIdx: number): { idx: number; pr
   return idx >= 0 ? { idx, projected: true } : null;
 }
 
-/** Official colour fields for a route index (format /2), empty for /1 packs. */
-export function routeOfficialColors(pack: BusPack, routeIdx: number): { color: string | null; textColor: string | null } {
-  const r = pack.routes[routeIdx];
-  return { color: r?.[3] || null, textColor: r?.[4] || null };
-}
-
-/** Rendered colour of a route (#109): brand for A1/A2/rail, official if it passes the rule, else neutral. */
-export function routeColor(pack: BusPack | null, route: string): string {
-  if (!pack) return resolveRouteColor(route);
-  const idx = pack.routes.findIndex((r) => r[1].toUpperCase() === route.toUpperCase());
-  return resolveRouteColor(route, idx >= 0 ? routeOfficialColors(pack, idx).color : null);
-}
-
 /**
  * Boarding/alighting call pairs for one trip: each origin call paired with the first
  * destination call after it, and only when no later origin call comes first (#033).
@@ -161,11 +153,11 @@ export function callPairs(
   const out: [number, number][] = [];
   let lastFrom = -1;
   for (let k = 0; k < calls.length; k++) {
-    if (toSet.has(calls[k][0]) && lastFrom >= 0) {
+    if (toSet.has(calls[k][0]) && lastFrom >= 0 && canAlight(calls[k])) {
       out.push([lastFrom, k]);
       lastFrom = -1;
     }
-    if (fromSet.has(calls[k][0])) lastFrom = k;
+    if (fromSet.has(calls[k][0]) && canBoard(calls[k])) lastFrom = k;
   }
   return out;
 }
@@ -212,7 +204,14 @@ export function busDepartures(
       }
     }
   }
-  return out.sort((a, b) => a.departS - b.departS);
+  out.sort((a, b) => a.departS - b.departS);
+  // Some operators list one bus twice (845: with and without its village stops). Between these
+  // two stops both read the same, so show one.
+  const seen = new Set<string>();
+  return out.filter((d) => {
+    const key = `${d.route}|${d.departS}|${d.arriveS}|${d.headsign}`;
+    return !seen.has(key) && !!seen.add(key);
+  });
 }
 
 /**
@@ -232,7 +231,7 @@ export function stopBoardDepartures(pack: BusPack, group: StopGroup, now: Date, 
     for (const [tripId, route, service, headsign, calls] of pack.trips) {
       if (pack.services[service][pd.idx] !== "1") continue;
       for (let k = 0; k < calls.length - 1; k++) {
-        if (!stopSet.has(calls[k][0])) continue;
+        if (!stopSet.has(calls[k][0]) || !canBoard(calls[k])) continue;
         const departS = (calls[k][3] + offset * 1440) * 60;
         if (departS < nowS - lookbackMin * 60 || departS > nowS + horizonMin * 60) continue;
         const last = calls[calls.length - 1];

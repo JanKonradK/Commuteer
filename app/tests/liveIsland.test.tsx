@@ -54,11 +54,12 @@ describe("Live Island state table (#243)", () => {
     expect(island()).toBeNull();
   });
 
-  it("alert breathes (warn ring) and sits under the status bar", () => {
+  it("alert sits still under the status bar", () => {
     render(<LiveIsland alert={alert} />);
     expect(island()).toHaveAttribute("data-state", "alert");
-    expect(island()!.style.top).toBe("calc(var(--sat) + 8px)");
-    expect(document.querySelector("style")!.textContent).toContain("island-breathe 1.6s");
+    expect(island()!.style.bottom).toBe("calc(var(--sab) + var(--tabbar) + 8px)");
+    expect(island()).toHaveClass("docked");
+    expect(document.querySelector("style")!.textContent).not.toContain("infinite"); // nothing moves at rest
     expect(screen.getByText("Get ready")).toBeInTheDocument();
   });
 

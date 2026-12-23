@@ -1,9 +1,9 @@
 """Cut the national GTFS timetable down to a region, small enough to ship in the app.
 
-The national file is ~200 MB. A pack keeps only stops within a radius of a
-point, the trips that call at two or more of them, and which dates each trip
-runs (calendar + calendar_dates resolved into a bitmask), so the phone can
-answer "next buses from A to B" offline.
+The national file is ~200 MB. A pack keeps every bus that calls within a radius of a
+point, with all of its stops (so Athlone to Dublin or Galway works), and which dates each
+trip runs (calendar + calendar_dates resolved into a bitmask), so the phone can answer
+"next buses from A to B" offline. `build_rail` does the same for every train in Ireland.
 
 Route shapes go in a separate, lazily loaded `bus-shapes.json` beside the pack
 (Douglas-Peucker at 6 m, Google-polyline encoded), so the timetable stays small.
@@ -12,7 +12,10 @@ Pack format `commuteer-bus-pack/2` (readers of /1 keep working: only optional
 trailing fields were added):
   routes: [route_id, short_name, agency, route_color, route_text_color]  ("" = unset)
   trips:  [trip_id, route, service, headsign, calls, shapeIdx?]  (index into shapes)
-  calls:  [stop, sequence, arrive_min, depart_min, distM?]  (metres along the shape)
+  calls:  [stop, sequence, arrive_min, depart_min, distM?, rules?]
+          distM = metres along the shape (null when unknown and rules follow);
+          rules = 1 no boarding, 2 no getting off, 3 neither (e.g. set-down only in Dublin)
+  codes:  rail only, the train number of each trip ("A703"), in the order of `trips`
 
 Standard library only, so the same code can later run in the nightly Lambda.
 
@@ -33,7 +36,7 @@ import math
 import re
 import zipfile
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -45,7 +48,9 @@ BUS_ROUTE_TYPES = {"3", "700", "702", "704", "711", "712", "715"}  # GTFS bus/co
 PACK_FORMAT = "commuteer-bus-pack/2"
 SHAPES_FORMAT = "commuteer-bus-shapes/1"
 SHAPE_TOLERANCE_M = 6.0
-SHAPES_BUDGET_BYTES = 180 * 1024
+RAIL_ROUTE_TYPE = "2"
+NO_BOARDING, NO_ALIGHTING = 1, 2
+SHAPES_BUDGET_BYTES = 420 * 1024
 EARTH_M = 6_371_000.0
 _HEX_COLOUR = re.compile(r"^[0-9A-F]{6}$")
 
@@ -243,28 +248,95 @@ class Shape:
         return a + best_t * (b - a), best_seg
 
 
-def _clip_to_region(shape: Shape, center: Point, radius_km: float) -> tuple[list[Point], float]:
-    """Keep the span of a shape inside the region (+10%), and how far along it starts (m)."""
-    pts = shape.points
-    inside = [i for i, p in enumerate(pts) if km_between(center, p) <= radius_km * 1.1]
-    if not inside:
-        return [], 0.0
-    lo, hi = max(0, inside[0] - 1), min(len(pts), inside[-1] + 2)  # one point either side
-    return pts[lo:hi], shape.along_m[lo]
-
-
 def build_shapes_file(
-    shapes: dict[str, Shape],
-    center: Point,
-    radius_km: float,
-    tolerance_m: float = SHAPE_TOLERANCE_M,
+    shapes: dict[str, Shape], tolerance_m: float = SHAPE_TOLERANCE_M
 ) -> list[list[Any]]:
     """[[shape_id, polyline, start_m], ...] in the order of `shapes`."""
-    out: list[list[Any]] = []
-    for sid, shape in shapes.items():
-        clipped, start_m = _clip_to_region(shape, center, radius_km)
-        out.append([sid, encode_polyline(simplify(clipped, tolerance_m)), round(start_m)])
-    return out
+    return [
+        [sid, encode_polyline(simplify(shape.points, tolerance_m)), round(shape.along_m[0])]
+        for sid, shape in shapes.items()
+    ]
+
+
+@dataclass(frozen=True)
+class Call:
+    sequence: int
+    stop_id: str
+    arrive: int  # minutes after the service day's midnight
+    depart: int
+    dist: float | None  # shape_dist_traveled, in the feed's own unit
+    rules: int = 0  # NO_BOARDING | NO_ALIGHTING
+
+
+def _csv(z: zipfile.ZipFile, name: str) -> Iterator[dict[str, str]]:
+    yield from csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig"))
+
+
+def _trips_calling_at(z: zipfile.ZipFile, trips: Container[str], stops: Container[str]) -> set[str]:
+    """Trips with at least one stop in `stops`. Plain rows: stop_times has 11 million."""
+    rows = csv.reader(io.TextIOWrapper(z.open("stop_times.txt"), "utf-8-sig"))
+    head = next(rows)
+    ti, si = head.index("trip_id"), head.index("stop_id")
+    return {r[ti] for r in rows if r[si] in stops and r[ti] in trips}
+
+
+def _read_calls(
+    z: zipfile.ZipFile, trips: Container[str], stops: Container[str]
+) -> dict[str, list[Call]]:
+    """Every call of `trips` in order; trips with fewer than two are dropped."""
+    rows = csv.reader(io.TextIOWrapper(z.open("stop_times.txt"), "utf-8-sig"))
+    at = {name: i for i, name in enumerate(next(rows))}
+    ti, si, qi = at["trip_id"], at["stop_id"], at["stop_sequence"]
+    ai, di = at["arrival_time"], at["departure_time"]
+    xi, pi, oi = (at.get(k) for k in ("shape_dist_traveled", "pickup_type", "drop_off_type"))
+    calls: dict[str, list[Call]] = defaultdict(list)
+    for r in rows:
+        if r[ti] not in trips or r[si] not in stops:
+            continue
+        dist = r[xi].strip() if xi is not None else ""
+        rules = (NO_BOARDING if pi is not None and r[pi] == "1" else 0) | (
+            NO_ALIGHTING if oi is not None and r[oi] == "1" else 0
+        )
+        calls[r[ti]].append(
+            Call(
+                int(r[qi]),
+                r[si],
+                gtfs_minutes(r[ai]),
+                gtfs_minutes(r[di]),
+                float(dist) if dist else None,
+                rules,
+            )
+        )
+    return {t: sorted(c, key=lambda x: x.sequence) for t, c in calls.items() if len(c) >= 2}
+
+
+def _calendar_masks(
+    z: zipfile.ZipFile, service_ids: set[str], start: date, days: int
+) -> dict[str, str]:
+    calendar = {c["service_id"]: c for c in _csv(z, "calendar.txt")}
+    exceptions: dict[str, dict[date, str]] = defaultdict(dict)
+    for ex in _csv(z, "calendar_dates.txt"):
+        d = date(int(ex["date"][:4]), int(ex["date"][4:6]), int(ex["date"][6:]))
+        exceptions[ex["service_id"]][d] = ex["exception_type"]
+    return {s: active_dates(calendar.get(s), exceptions[s], start, days) for s in service_ids}
+
+
+def _call_row(stop: int, c: Call, dist: float | None, first: bool, last: bool) -> list[Any]:
+    row: list[Any] = [stop, c.sequence, c.arrive, c.depart]
+    if dist is not None:
+        row.append(round(dist))
+    # Every trip's first stop is board-only and its last is alight-only: no need to say so.
+    rules = c.rules & ~(NO_ALIGHTING if first else 0) & ~(NO_BOARDING if last else 0)
+    if rules:
+        if dist is None:
+            row.append(None)
+        row.append(rules)
+    return row
+
+
+def _stamp_version(pack: dict[str, Any], start: date) -> None:
+    digest = hashlib.sha256(json.dumps(pack, separators=(",", ":")).encode("utf-8"))
+    pack["version"] = f"{start.isoformat()}-{digest.hexdigest()[:8]}"
 
 
 def shapes_size(shapes_doc: dict[str, Any]) -> int:
@@ -293,57 +365,28 @@ def build_bundle(
     start = start or date.today()
     with zipfile.ZipFile(gtfs_zip) as z:
         names = set(z.namelist())
-
-        def rows(name: str) -> Iterator[dict[str, str]]:
-            yield from csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig"))
-
-        agencies = {a["agency_id"]: a["agency_name"] for a in rows("agency.txt")}
+        agencies = {a["agency_id"]: a["agency_name"] for a in _csv(z, "agency.txt")}
         routes = {
-            r["route_id"]: r for r in rows("routes.txt") if r["route_type"] in BUS_ROUTE_TYPES
+            r["route_id"]: r for r in _csv(z, "routes.txt") if r["route_type"] in BUS_ROUTE_TYPES
         }
-        stops = {
-            s["stop_id"]: s
-            for s in rows("stops.txt")
-            if s["stop_lat"]
-            and km_between(center, (float(s["stop_lat"]), float(s["stop_lon"]))) <= radius_km
+        stops = {s["stop_id"]: s for s in _csv(z, "stops.txt") if s["stop_lat"]}
+        local = {
+            sid
+            for sid, s in stops.items()
+            if km_between(center, (float(s["stop_lat"]), float(s["stop_lon"]))) <= radius_km
         }
-        trips = {t["trip_id"]: t for t in rows("trips.txt") if t["route_id"] in routes}
-
-        # (sequence, stop, arrive, depart, shape_dist_traveled or None)
-        calls: dict[str, list[tuple[int, str, int, int, float | None]]] = defaultdict(list)
-        for st in rows("stop_times.txt"):
-            if st["trip_id"] in trips and st["stop_id"] in stops:
-                dist = (st.get("shape_dist_traveled") or "").strip()
-                calls[st["trip_id"]].append(
-                    (
-                        int(st["stop_sequence"]),
-                        st["stop_id"],
-                        gtfs_minutes(st["arrival_time"]),
-                        gtfs_minutes(st["departure_time"]),
-                        float(dist) if dist else None,
-                    )
-                )
-
-        calendar = {c["service_id"]: c for c in rows("calendar.txt")}
-        exceptions: dict[str, dict[date, str]] = defaultdict(dict)
-        for ex in rows("calendar_dates.txt"):
-            d = date(int(ex["date"][:4]), int(ex["date"][4:6]), int(ex["date"][6:]))
-            exceptions[ex["service_id"]][d] = ex["exception_type"]
-
-        # Keep trips that call at 2+ stops in the region (a single stop can't be a journey).
-        kept = {tid: sorted(c) for tid, c in calls.items() if len(c) >= 2}
-        service_ids = sorted({trips[t]["service_id"] for t in kept})
-        services = {
-            sid: active_dates(calendar.get(sid), exceptions[sid], start, days)
-            for sid in service_ids
-        }
+        trips = {t["trip_id"]: t for t in _csv(z, "trips.txt") if t["route_id"] in routes}
+        # Every bus that calls in the region, with all its stops: a bus cut off at the edge
+        # couldn't be looked up to Dublin or Galway.
+        kept = _read_calls(z, _trips_calling_at(z, trips, local), stops)
+        services = _calendar_masks(z, {trips[t]["service_id"] for t in kept}, start, days)
         kept = {t: c for t, c in kept.items() if "1" in services[trips[t]["service_id"]]}
 
         # Shapes of kept trips only, deduplicated by shape_id.
         wanted = {trips[t].get("shape_id", "") for t in kept} - {""}
         raw_shapes: dict[str, list[tuple[int, Point, float | None]]] = defaultdict(list)
         if wanted and "shapes.txt" in names:
-            for sh in rows("shapes.txt"):
+            for sh in _csv(z, "shapes.txt"):
                 if sh["shape_id"] in wanted:
                     dist = (sh.get("shape_dist_traveled") or "").strip()
                     raw_shapes[sh["shape_id"]].append(
@@ -363,7 +406,7 @@ def build_bundle(
     geo = {sid: Shape.from_gtfs(pts, unit) for sid, pts in shapes.items()}
     shape_index = {sid: i for i, sid in enumerate(geo)}
 
-    used_stops = sorted({stop for c in kept.values() for _, stop, _, _, _ in c})
+    used_stops = sorted({c.stop_id for cs in kept.values() for c in cs})
     stop_index = {s: i for i, s in enumerate(used_stops)}
     used_routes = sorted({trips[t]["route_id"] for t in kept})
     route_index = {r: i for i, r in enumerate(used_routes)}
@@ -374,33 +417,32 @@ def build_bundle(
     # located on its trip's shape, moving forward only. Trips sharing a shape share the work.
     located: dict[tuple[str, str, int], tuple[float, int]] = {}
 
-    def distances(sid: str, c: list[tuple[int, str, int, int, float | None]]) -> list[float | None]:
-        if all(d is not None for *_, d in c):
-            return [None if d is None else d * unit for *_, d in c]
+    def distances(sid: str, cs: list[Call]) -> list[float | None]:
+        if all(c.dist is not None for c in cs):
+            return [None if c.dist is None else c.dist * unit for c in cs]
         shape = geo.get(sid)
         if shape is None:
-            return [None] * len(c)
+            return [None] * len(cs)
         out: list[float | None] = []
         seg = 0
-        for _, stop, _, _, _ in c:
-            key = (sid, stop, seg)
+        for c in cs:
+            key = (sid, c.stop_id, seg)
             if key not in located:
-                p = (float(stops[stop]["stop_lat"]), float(stops[stop]["stop_lon"]))
+                p = (float(stops[c.stop_id]["stop_lat"]), float(stops[c.stop_id]["stop_lon"]))
                 located[key] = shape.locate(p, seg)
             dist, seg = located[key]
             # Two stops on one segment can project slightly out of order: never go backwards.
             out.append(max(dist, out[-1] or 0.0) if out else dist)
         return out
 
-    def trip_row(tid: str, c: list[tuple[int, str, int, int, float | None]]) -> list[Any]:
+    def trip_row(tid: str, cs: list[Call]) -> list[Any]:
         t = trips[tid]
         sid = t.get("shape_id", "")
-        calls_out = []
-        for (seq, stop, arr, dep, _), dist in zip(c, distances(sid, c), strict=True):
-            row = [stop_index[stop], seq, arr, dep]
-            if dist is not None:
-                row.append(round(dist))  # distM: metres along the trip's shape
-            calls_out.append(row)
+        last = len(cs) - 1
+        calls_out = [
+            _call_row(stop_index[c.stop_id], c, dist, i == 0, i == last)
+            for i, (c, dist) in enumerate(zip(cs, distances(sid, cs), strict=True))
+        ]
         trip: list[Any] = [
             tid,
             route_index[t["route_id"]],
@@ -442,8 +484,7 @@ def build_bundle(
         # [trip_id, route, service, headsign, [[stop, seq, arrive, depart, distM?], ...], shapeIdx?]
         "trips": [trip_row(tid, c) for tid, c in sorted(kept.items())],
     }
-    digest = hashlib.sha256(json.dumps(pack, separators=(",", ":")).encode("utf-8"))
-    pack["version"] = f"{start.isoformat()}-{digest.hexdigest()[:8]}"
+    _stamp_version(pack, start)
 
     # Enforce the raw size budget: coarsen the tolerance before giving up.
     shapes_doc: dict[str, Any] = {}
@@ -453,7 +494,7 @@ def build_bundle(
             "pack": pack["version"],
             "tolerance_m": tolerance,
             # [shape_id, google polyline (precision 5), metres along the shape at its first point]
-            "shapes": build_shapes_file(geo, center, radius_km, tolerance),
+            "shapes": build_shapes_file(geo, tolerance),
         }
         size = shapes_size(shapes_doc)
         if size <= shapes_budget:
@@ -468,6 +509,75 @@ def build_bundle(
             f"(budget {shapes_budget / 1024:.0f} KB)"
         )
     return pack, shapes_doc
+
+
+def rail_line_name(route: dict[str, str]) -> str:
+    """The line only: "Dublin - Galway - Outbound - Outbound" without its direction."""
+    name = route.get("route_long_name") or route["route_short_name"] or "Train"
+    parts = [p for p in name.split(" - ") if p.lower() not in ("inbound", "outbound")]
+    return " \N{EN DASH} ".join(parts)
+
+
+def build_rail(gtfs_zip: Path, start: date | None = None, days: int = 120) -> dict[str, Any]:
+    """Every train in Ireland, in the bus pack's format plus each trip's train number."""
+    start = start or date.today()
+    with zipfile.ZipFile(gtfs_zip) as z:
+        agencies = {a["agency_id"]: a["agency_name"] for a in _csv(z, "agency.txt")}
+        routes = {
+            r["route_id"]: r for r in _csv(z, "routes.txt") if r["route_type"] == RAIL_ROUTE_TYPE
+        }
+        stops = {s["stop_id"]: s for s in _csv(z, "stops.txt") if s["stop_lat"]}
+        trips = {t["trip_id"]: t for t in _csv(z, "trips.txt") if t["route_id"] in routes}
+        kept = _read_calls(z, trips, stops)
+        services = _calendar_masks(z, {trips[t]["service_id"] for t in kept}, start, days)
+    kept = {t: c for t, c in sorted(kept.items()) if "1" in services[trips[t]["service_id"]]}
+    used_stops = sorted({c.stop_id for cs in kept.values() for c in cs})
+    used_routes = sorted({trips[t]["route_id"] for t in kept})
+    used_services = sorted({trips[t]["service_id"] for t in kept})
+    si, ri, vi = (
+        {x: i for i, x in enumerate(xs)} for xs in (used_stops, used_routes, used_services)
+    )
+    pack: dict[str, Any] = {
+        "format": PACK_FORMAT,
+        "start": start.isoformat(),
+        "days": days,
+        "stops": [
+            [
+                s,
+                stops[s]["stop_name"],
+                round(float(stops[s]["stop_lat"]), 5),
+                round(float(stops[s]["stop_lon"]), 5),
+            ]
+            for s in used_stops
+        ],
+        "routes": [
+            [
+                r,
+                rail_line_name(routes[r]),
+                agencies.get(routes[r]["agency_id"], "Irish Rail"),
+                "",
+                "",
+            ]
+            for r in used_routes
+        ],
+        "services": [services[s] for s in used_services],
+        "trips": [
+            [
+                t,
+                ri[trips[t]["route_id"]],
+                vi[trips[t]["service_id"]],
+                trips[t]["trip_headsign"],
+                [
+                    _call_row(si[c.stop_id], c, None, i == 0, i == len(cs) - 1)
+                    for i, c in enumerate(cs)
+                ],
+            ]
+            for t, cs in kept.items()
+        ],
+        "codes": [trips[t].get("trip_short_name", "") for t in kept],
+    }
+    _stamp_version(pack, start)
+    return pack
 
 
 class _StagingSink:
@@ -487,14 +597,18 @@ class _StagingSink:
         return data
 
 
-def check_bundle(pack: dict[str, Any], shapes: dict[str, Any]) -> dict[str, int]:
-    """Gzipped size of each part; raises if one breaks a budget (4 MB part, 180 KB raw shapes)."""
+def check_bundle(
+    pack: dict[str, Any], shapes: dict[str, Any], rail: dict[str, Any] | None = None
+) -> dict[str, int]:
+    """Gzipped size of each part; raises if one breaks a budget (4 MB part, 420 KB raw shapes)."""
     import gzip
 
     from commuteer.collector.handlers import MAX_PART_BYTES
 
     sizes = {}
-    for part, doc in (("pack", pack), ("shapes", shapes)):
+    for part, doc in (("pack", pack), ("shapes", shapes), ("rail", rail)):
+        if doc is None:
+            continue
         sizes[part] = len(gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0))
         if sizes[part] >= MAX_PART_BYTES:
             raise ValueError(f"{part} is {sizes[part]:,} bytes gzipped (limit {MAX_PART_BYTES:,})")
@@ -506,20 +620,27 @@ def check_bundle(pack: dict[str, Any], shapes: dict[str, Any]) -> dict[str, int]
 
 
 def publish_bundle(
-    sink: Any, pack: dict[str, Any], shapes: dict[str, Any], day: date, staging: bool = False
+    sink: Any,
+    pack: dict[str, Any],
+    shapes: dict[str, Any],
+    day: date,
+    staging: bool = False,
+    rail: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Upload pack + shapes as content-addressed parts and merge them into the manifest.
+    """Upload pack, shapes and trains as content-addressed parts and merge them into the manifest.
 
     Same layout as the nightly bands export (`handlers.publish_part`), which keeps the other
     manifest entries. With `staging`, everything (manifest too) goes under `staging/`."""
     from commuteer.collector.handlers import MANIFEST_KEY, publish_part
 
-    check_bundle(pack, shapes)
+    check_bundle(pack, shapes, rail)
     target = _StagingSink(sink) if staging else sink
     entries = {
         "pack": publish_part(target, "pack", pack, day),
         "shapes": publish_part(target, "shapes", shapes, day),
     }
+    if rail is not None:
+        entries["rail"] = publish_part(target, "rail", rail, day)
     try:
         manifest: dict[str, Any] = json.loads(target.get(MANIFEST_KEY))
     except Exception as e:  # missing on the very first publish (or first dry run)
@@ -546,6 +667,9 @@ def main(argv: list[str] | None = None) -> None:
     pk.add_argument(
         "--shapes-out", type=Path, default=None, help="default: bus-shapes.json beside --out"
     )
+    pk.add_argument(
+        "--rail-out", type=Path, default=None, help="default: rail-pack.json beside --out"
+    )
     pk.add_argument("--lat", type=float, default=ATHLONE[0])
     pk.add_argument("--lon", type=float, default=ATHLONE[1])
     pk.add_argument("--radius-km", type=float, default=40)
@@ -554,6 +678,7 @@ def main(argv: list[str] | None = None) -> None:
     pub = sub.add_parser("publish", help="upload a pack + shapes to the app data bundle in S3")
     pub.add_argument("--pack", type=Path, required=True)
     pub.add_argument("--shapes", type=Path, required=True)
+    pub.add_argument("--rail", type=Path, help="train timetable (rail-pack.json)")
     pub.add_argument("--bucket", help="S3 data bucket (required unless --check-only)")
     pub.add_argument("--staging", action="store_true", help="dry run: write under staging/")
     pub.add_argument("--check-only", action="store_true", help="only check part sizes")
@@ -572,9 +697,30 @@ def main(argv: list[str] | None = None) -> None:
     tr.add_argument("--tracking-uri", default="sqlite:///mlflow.db")
     tr.add_argument("--report", type=Path, default=Path("reports/bus_model_results.md"))
     tr.add_argument("--epochs", type=int, default=8)
+    tr.add_argument(
+        "--max-rows-per-day", type=int, default=None, help="sample busy days (whole trips)"
+    )
+    tr.add_argument("--max-train-rows", type=int, default=None, help="cap training rows")
+    tr.add_argument(
+        "--region-pack",
+        type=Path,
+        default=Path("app/src/data/bus-pack.json"),
+        help="also score stops in this pack (the app's region) on their own",
+    )
     bd = sub.add_parser("bands", help="export bus arrival-odds quantile bands for the app")
     bd.add_argument("--data", type=Path, default=Path("data"))
     bd.add_argument("--out", type=Path, default=Path("app/src/model/bus-bands.json"))
+    bd.add_argument(
+        "--pack",
+        type=Path,
+        default=Path("app/src/data/bus-pack.json"),
+        help="keep only this pack's routes (the app can't show others)",
+    )
+    rd = sub.add_parser("rides", help="match trips recorded on the phone to the buses they were on")
+    rd.add_argument("--trips", type=Path, required=True, help="zip shared by the app")
+    rd.add_argument("--data", type=Path, default=Path("data"))
+    rd.add_argument("--bucket", help="read the collected feed from S3 instead of --data")
+    rd.add_argument("--out", type=Path, default=Path("data/rides/rides.csv"))
     args = parser.parse_args(argv)
 
     if args.command == "days-left":
@@ -583,39 +729,62 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "publish":
         pack = json.loads(args.pack.read_text(encoding="utf-8"))
         shapes = json.loads(args.shapes.read_text(encoding="utf-8"))
+        rail = json.loads(args.rail.read_text(encoding="utf-8")) if args.rail else None
         if args.check_only:
-            sizes = check_bundle(pack, shapes)
+            sizes = check_bundle(pack, shapes, rail)
             print(", ".join(f"{p} {b / 1024:.0f} KB gzipped" for p, b in sizes.items()))
             return
         if not args.bucket:
             parser.error("--bucket is required unless --check-only")
         from commuteer.collector.storage import S3Sink
 
-        entries = publish_bundle(S3Sink(args.bucket), pack, shapes, date.today(), args.staging)
+        entries = publish_bundle(
+            S3Sink(args.bucket), pack, shapes, date.today(), args.staging, rail
+        )
         print(json.dumps(entries, indent=1))
         return
     if args.command == "history":
         from commuteer.buses.history import build_day
         from commuteer.collector.storage import LocalSink
 
-        print(build_day(LocalSink(args.data), args.date, args.gtfs))
+        print(build_day(LocalSink(args.data), args.date, [args.gtfs]))
         return
     if args.command == "bands":
         from commuteer.buses.bands import export_bands
 
-        b = export_bands(args.data, args.out)
+        routes = {r[1] for r in json.loads(args.pack.read_text(encoding="utf-8"))["routes"]}
+        b = export_bands(args.data, args.out, routes)
         print(f"{b['rows']} rows over {b['days']} days -> {args.out}")
+        return
+    if args.command == "rides":
+        from commuteer.buses.rides import export_rides
+        from commuteer.collector.storage import LocalSink, S3Sink
+
+        sink = S3Sink(args.bucket) if args.bucket else LocalSink(args.data)
+        for line in export_rides(args.trips, sink, args.out):
+            print(line)
         return
     if args.command == "train":
         from commuteer.buses.train import train_buses
 
-        train_buses(args.data, args.tracking_uri, args.report, args.epochs)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        train_buses(
+            args.data,
+            args.tracking_uri,
+            args.report,
+            args.epochs,
+            args.max_rows_per_day,
+            args.max_train_rows,
+            args.region_pack,
+        )
         return
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     pack, shapes = build_bundle(args.gtfs, (args.lat, args.lon), args.radius_km, days=args.days)
     shapes_out = args.shapes_out or args.out.with_name("bus-shapes.json")
-    for path, doc in ((args.out, pack), (shapes_out, shapes)):
+    rail = build_rail(args.gtfs, days=args.days)
+    rail_out = args.rail_out or args.out.with_name("rail-pack.json")
+    for path, doc in ((args.out, pack), (shapes_out, shapes), (rail_out, rail)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     size_kb = args.out.stat().st_size / 1024
@@ -627,6 +796,10 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"{len(shapes['shapes'])} shapes at {shapes['tolerance_m']:.0f} m -> {shapes_out} "
         f"({shapes_out.stat().st_size / 1024:.0f} KB)"
+    )
+    print(
+        f"{len(rail['stops'])} stations, {len(rail['trips'])} trains -> {rail_out} "
+        f"({rail_out.stat().st_size / 1024:.0f} KB)"
     )
 
 

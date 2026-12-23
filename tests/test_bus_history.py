@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import gzip
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
 from commuteer.buses import history as h
+from commuteer.collector.keys import timestamp_from_key
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -75,6 +77,7 @@ def test_irish_summer_time() -> None:
 
 def test_examples_only_use_information_known_when_predicting() -> None:
     """Regression test for a leak: model inputs must not depend on the actual arrival."""
+    pytest.importorskip("mlflow")  # the training module needs the `ml` extra (CI installs it)
     from commuteer.buses.train import CATEGORICAL, NUMERIC
 
     assert "lead_min" not in NUMERIC and "lead_target_min" not in NUMERIC
@@ -108,3 +111,114 @@ def test_stop_events_use_the_train_table_schema() -> None:
     assert rows[0]["service_date"] == date(2026, 10, 28)
     assert rows[0]["arr_delay_min"] == pytest.approx(0.5, abs=0.02)  # passed 30 s after 07:30
     assert rows[1]["arr_delay_min"] == pytest.approx(255 / 60 - 2, abs=0.02)
+
+
+def test_only_snapshots_while_buses_run_are_read() -> None:
+    midnight = h.service_midnight("20261028")
+    passed = (7 * 3600, 23 * 3600)  # first and last observed passage, local time
+
+    def event(sched: int) -> dict[str, object]:
+        return {
+            "service_date": date(2026, 10, 28),
+            "train_code": "T",
+            "loc_order": sched,
+            "station": "A",
+            "sched_arr_s": float(sched),
+            "arr_delay_min": 0.0,
+        }
+
+    def key(local_s: int) -> str:
+        t = datetime.fromtimestamp(midnight + local_s, UTC)
+        return f"bronze/nta_trip_updates/date={t:%Y-%m-%d}/hour={t:%H}/{t:%Y%m%dT%H%M%S}Z.pb.gz"
+
+    keys = [key(s) for s in (3600, 7 * 3600, 12 * 3600, 23 * 3600, 26 * 3600)]
+    assert h.keys_while_buses_run(keys, [event(s) for s in passed]) == keys[1:3]
+    assert h.keys_while_buses_run(keys, []) == []
+
+
+def test_snapshots_are_sampled_by_the_clock() -> None:
+    start = datetime(2026, 10, 28, 7, tzinfo=UTC).timestamp()
+    keys = [
+        f"x/{datetime.fromtimestamp(start + 30 * i, UTC):%Y%m%dT%H%M%S}Z.pb.gz" for i in range(480)
+    ]
+    kept = [timestamp_from_key(k).timestamp() for k in h.every(keys)]
+    gaps = {b - a for a, b in pairwise(kept[1:])}
+    assert gaps == {h.SAMPLE_EVERY_S}
+
+
+def test_rows_do_not_depend_on_when_the_bus_really_arrived(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test for a leak: rows were once picked by their distance to the actual arrival."""
+    from commuteer.buses import gtfsrt
+
+    midnight = h.service_midnight("20261028")
+    sched = {1: 36_000, 2: 36_600, 3: 37_200, 4: 43_200}  # stop 4 is two hours away
+
+    def event(seq: int, delay: float) -> dict[str, object]:
+        return {
+            "service_date": date(2026, 10, 28),
+            "train_code": "T",
+            "loc_order": seq,
+            "station": f"S{seq}",
+            "sched_arr_s": float(sched[seq]),
+            "arr_delay_min": delay,
+        }
+
+    update = gtfsrt.TripDelay("T", "R 466 a", "20261028", False)
+    update.stops.append(gtfsrt.StopDelay(1, "S1", 60, None, False))
+    monkeypatch.setattr(gtfsrt, "decode_trip_updates", lambda raw: (0, {"T": update}))
+    now = datetime.fromtimestamp(midnight + sched[1] + 180, UTC)
+    snapshots = [(now, gzip.compress(b""))]
+
+    known = ("to_stop", "lead_target_min", "sched_lead_min", "tfi", "gps_delay")
+    seen = []
+    for late in (0.0, 1.7, 3.3, 8.0):  # how late the bus turns out to be further on
+        events = [event(1, 0.0), *(event(s, late) for s in (2, 3, 4))]
+        rows = list(h.prediction_examples(snapshots, events))
+        assert [r["actual"] for r in rows] == [late, late]
+        seen.append([tuple(r[k] for k in known) for r in rows])
+    assert [r[0] for r in seen[0]] == ["S2", "S3"]
+    assert all([r[:2] for r in s] == [r[:2] for r in seen[0]] for s in seen)
+    for s in seen:
+        assert [r[2:] for r in s] == [pytest.approx(r[2:]) for r in seen[0]]
+
+
+def test_a_stop_counts_as_passed_only_once_gps_could_show_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from commuteer.buses import gtfsrt
+
+    midnight = h.service_midnight("20261028")
+    events: list[dict[str, object]] = [
+        {
+            "service_date": date(2026, 10, 28),
+            "train_code": "T",
+            "loc_order": seq,
+            "station": f"S{seq}",
+            "sched_arr_s": float(s),
+            "arr_delay_min": 0.0,
+        }
+        for seq, s in ((1, 36_000), (2, 36_300), (3, 36_900))
+    ]
+    update = gtfsrt.TripDelay("T", "R 466 a", "20261028", False)
+    update.stops.append(gtfsrt.StopDelay(1, "S1", 0, None, False))
+    monkeypatch.setattr(gtfsrt, "decode_trip_updates", lambda raw: (0, {"T": update}))
+
+    def last_stop(after_s: int) -> list[object]:
+        now = datetime.fromtimestamp(midnight + 36_300 + after_s, UTC)
+        return [r["from_stop"] for r in h.prediction_examples([(now, gzip.compress(b""))], events)]
+
+    assert last_stop(20) == ["S1"]  # passed S2 20 s ago: too recent to be known
+    assert last_stop(90) == ["S2"]
+
+
+def test_day_snapshots_stop_once_the_last_buses_have_finished() -> None:
+    class Listing:
+        def list_keys(self, prefix: str) -> list[str]:
+            day = prefix.split("date=")[1][:10].replace("-", "")
+            return [f"{prefix}hour={hh}/{day}T{hh}0000Z.pb.gz" for hh in ("05", "06", "23")]
+
+    keys = h.snapshot_keys(Listing(), "nta_vehicles", date(2026, 12, 16))  # type: ignore[arg-type]
+    taken = [f"{timestamp_from_key(k):%d %H}" for k in keys]
+    assert taken == ["16 05", "16 06", "16 23", "17 05"]

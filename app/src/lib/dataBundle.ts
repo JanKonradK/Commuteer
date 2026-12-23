@@ -1,8 +1,9 @@
 // Versioned data bundle (#087) and remote bands/segments (#089).
 //
-// The `bus_live` Function URL serves `?data=manifest` -> `{pack, shapes, bands, segments:
+// The `bus_live` Function URL serves `?data=manifest` -> `{pack, shapes, bands, segments, rail:
 // {version, etag, bytes}}` and `?data=<part>&v=<version>` -> that part (gzip, immutable).
-// Behind flag `dataBundle`, the app checks the manifest at most once a day on launch,
+// Behind flag `dataBundle`, the app checks the manifest on launch, at most every 6 hours
+// (TFI renumbers its trips every few days, and live buses are looked up by trip id),
 // downloads only the parts whose version changed, stores them in IndexedDB (an in-memory
 // store when IndexedDB is unavailable, e.g. unit tests), and swaps them in atomically: all
 // changed parts become active together, and the pack is a new object so every per-pack
@@ -12,12 +13,13 @@
 import { BUS_LIVE_URL, type BusPack, loadBundledPack, setPackOverride } from "./buses";
 import { type BusBands, loadBundledBands, setBandsOverride } from "./busOdds";
 import { getFlag } from "./flags";
+import { isRailPack, loadBundledRail, type RailPack } from "./railTimetable";
 import { packDay } from "./serviceClock";
 import { isSegmentsTable, type SegmentsTable, setActiveSegments } from "./segments";
 import { isShapesFile, type ShapesFile, setActiveShapes } from "./shapes";
 import { namespaced } from "./storage";
 
-export const DATA_PARTS = ["pack", "shapes", "bands", "segments"] as const;
+export const DATA_PARTS = ["pack", "shapes", "bands", "segments", "rail"] as const;
 export type DataPart = (typeof DATA_PARTS)[number];
 
 export interface ManifestEntry {
@@ -35,7 +37,7 @@ export interface StoredPart {
   data: unknown;
 }
 
-export const CHECK_INTERVAL_MS = 24 * 3_600_000;
+export const CHECK_INTERVAL_MS = 6 * 3_600_000;
 const CHECKED_KEY = "bundle-checked";
 const MANIFEST_KEY = "bundle-manifest";
 const ds = namespaced("data");
@@ -169,6 +171,7 @@ const VALIDATORS: Record<DataPart, (x: unknown) => boolean> = {
   shapes: isShapesFile,
   bands: isBusBands,
   segments: isSegmentsTable,
+  rail: isRailPack,
 };
 
 // ---- Active state + atomic swap ------------------------------------------------------------
@@ -179,9 +182,10 @@ interface ActiveState {
   shapes: ShapesFile | null;
   bands: BusBands | null;
   segments: SegmentsTable | null;
+  rail: RailPack | null;
 }
 
-let state: ActiveState = { versions: {}, pack: null, shapes: null, bands: null, segments: null };
+let state: ActiveState = { versions: {}, pack: null, shapes: null, bands: null, segments: null, rail: null };
 const listeners = new Set<(changed: DataPart[]) => void>();
 
 /** Called after a swap with the parts that changed (e.g. MapView reloads its pack). */
@@ -212,6 +216,11 @@ export async function applyParts(records: StoredPart[]): Promise<DataPart[]> {
       next.pack = { ...pack }; // a fresh object even for identical content: indexes rebuild
     } else if (r.part === "shapes") next.shapes = r.data as ShapesFile;
     else if (r.part === "bands") next.bands = r.data as BusBands;
+    else if (r.part === "rail") {
+      const bundled = await loadBundledRail().catch(() => null);
+      if (bundled && packEnd(bundled) > packEnd(r.data as RailPack)) continue;
+      next.rail = r.data as RailPack;
+    }
     else next.segments = r.data as SegmentsTable;
     next.versions[r.part] = r.version;
     changed.push(r.part);
@@ -229,7 +238,7 @@ export async function applyParts(records: StoredPart[]): Promise<DataPart[]> {
 
 /** Drop every downloaded part and return to the bundled copies. */
 export async function resetDataBundle(opts: { clearStore?: boolean } = {}): Promise<void> {
-  state = { versions: {}, pack: null, shapes: null, bands: null, segments: null };
+  state = { versions: {}, pack: null, shapes: null, bands: null, segments: null, rail: null };
   hydrated = null;
   setPackOverride(null);
   setBandsOverride(null);
@@ -260,7 +269,7 @@ export interface BundleCheckResult {
 }
 
 export interface BundleCheckOptions {
-  /** Ignore the once-a-day limit (and the flag). */
+  /** Ignore the 6-hour limit (and the flag). */
   force?: boolean;
   now?: number;
   fetchImpl?: typeof fetch;
@@ -281,7 +290,7 @@ async function getJson(f: typeof fetch, url: string, timeoutMs: number, etag?: s
 }
 
 /**
- * Check the manifest (at most once per day unless `force`), download changed parts,
+ * Check the manifest (at most every 6 hours unless `force`), download changed parts,
  * store them, and swap them in atomically.
  */
 export async function checkDataBundleUpdate(opts: BundleCheckOptions = {}): Promise<BundleCheckResult> {
@@ -349,6 +358,12 @@ export async function loadBands(): Promise<BusBands> {
 export async function loadSegments(): Promise<SegmentsTable | null> {
   await hydrateDataBundle();
   return state.segments;
+}
+
+/** The active train timetable: downloaded, else the bundled `rail-pack.json`. */
+export async function loadRail(): Promise<RailPack> {
+  await hydrateDataBundle();
+  return state.rail ?? loadBundledRail();
 }
 
 // The bundled shapes file is optional (it appears once `commuteer-buses pack` writes it);

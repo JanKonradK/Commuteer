@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { BusPack } from "../src/lib/buses";
 import { type Commute, planCommute } from "../src/lib/commute";
 import { parseRows, type Shuttle } from "../src/lib/shuttles";
-import { ConnectionCard } from "../src/views/CommuteView";
+import { ConnectionCard } from "../src/views/HomeRoutes";
 
 const now = new Date(2026, 9, 28, 9);
 const pack: BusPack = {
@@ -88,19 +88,19 @@ it("reports feed failures while calculating a timetable route", async () => {
   const plan = await planCommute(commute, pack, [shuttle], now);
   expect(plan.connections[0].second?.departS).toBe(585 * 60);
   expect(plan.connections[0].first.live).toBe(false);
-  expect(plan.warnings[0]).toContain("Routes use the timetable");
+  expect(plan.warnings[0]).toContain("using the timetable");
   expect(plan.feedAt).toBeNull();
 });
 
 it("identifies a lost final connection without claiming arrival at work", async () => {
   feed({ first: update(60 * 60) });
-  const plan = await planCommute(commute, pack, [shuttle], now);
+  const plan = await planCommute(commute, pack, [{ ...shuttle, days: [2] }], now); // Wednesdays only
   expect(plan.connections[0].second).toBeNull();
   const html = renderToStaticMarkup(<ConnectionCard c={plan.connections[0]} pack={pack}
     places={["Start", "Transfer", "Pickup", "Work"]} walkMin={5} now={now.getTime()}
-    stale={false} fastest open onToggle={() => {}} />);
-  expect(html).toContain("No connection");
-  expect(html).toContain("card bad");
+    stale={false} picked open onPick={() => {}} onToggle={() => {}} />);
+  expect(html).toContain("Nothing connects after it");
+  expect(html).toContain("card route-card bad picked");
 });
 
 it("shows live leg times, the walk, wait, and recalculated journey duration", async () => {
@@ -108,10 +108,32 @@ it("shows live leg times, the walk, wait, and recalculated journey duration", as
   const plan = await planCommute(commute, pack, [shuttle], now);
   const html = renderToStaticMarkup(<ConnectionCard c={plan.connections[0]} pack={pack}
     places={["Start", "Transfer", "Pickup", "Work"]} walkMin={5} now={now.getTime()}
-    stale={false} fastest open onToggle={() => {}} />);
+    stale={false} picked open onPick={() => {}} onToggle={() => {}} />);
   expect(html).toContain(">10:25<"); // arrival
   expect(html).toContain("22 min spare");
   expect(html).toContain("5 min"); // the walk
   expect(html).toContain("Changed");
   expect(html).toContain('stop-time live'); // the live bus time is marked; the shuttle is not
+});
+
+it("finds tomorrow morning's shuttle the evening before", async () => {
+  feed({});
+  const evening = new Date(2026, 9, 28, 20);
+  const nextDay: BusPack = { ...pack, start: "2026-10-28", days: 2, services: ["01"] };
+  const plan = await planCommute(commute, nextDay, [shuttle], evening);
+  expect(plan.connections[0].first.departS).toBe((24 * 60 + 550) * 60);
+  expect(plan.connections[0].second?.departS).toBe((24 * 60 + 585) * 60); // 09:45
+  expect(plan.connections[0].overnight).toBe(false);
+});
+
+it("says what comes after a change you may miss, and only then", async () => {
+  feed({ first: update(0) });
+  const c = (await planCommute(commute, pack, [shuttle], now)).connections[0];
+  expect(c.second?.departS).toBe(585 * 60);
+  expect(c.ifMissed?.departS).toBe(615 * 60);
+  const show = (catchChance: number) => renderToStaticMarkup(<ConnectionCard c={{ ...c, catchChance }} pack={pack}
+    places={["Start", "Transfer", "Pickup", "Work"]} walkMin={5} now={now.getTime()}
+    stale={false} picked open onPick={() => {}} onToggle={() => {}} />);
+  expect(show(0.6)).toContain("If you miss it, the 10:15 arrives 10:25");
+  expect(show(0.95)).not.toContain("If you miss it");
 });

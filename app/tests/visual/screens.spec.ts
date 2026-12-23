@@ -85,16 +85,16 @@ async function stubNetworkAndClock(page: Page): Promise<void> {
   // Pin clock to 2026-10-28 09:00:00 Europe/Dublin for stable countdowns & schedules.
   await page.clock.install({ time: new Date("2026-10-28T09:00:00Z") });
 
-  // Enable M6 glass + island flags in localStorage before app boot.
+  // Enable the island flag in localStorage before app boot.
   await page.addInitScript(() => {
     localStorage.setItem(
       "commuteer:v2:flags",
-      JSON.stringify({ glass: true, island: true, cartoTiles: true }),
+      JSON.stringify({ island: true }),
     );
   });
 
-  // Stub map tiles (CARTO + OSM).
-  await page.route(/cartocdn\.com|tile\.openstreetmap\.org/i, (route) =>
+  // Stub map tiles (OSM).
+  await page.route(/tile\.openstreetmap\.org/i, (route) =>
     route.fulfill({
       status: 200,
       contentType: "image/png",

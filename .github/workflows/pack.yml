@@ -1,8 +1,8 @@
 name: Bus pack refresh
 
-# #095: weekly, rebuild the regional bus timetable pack + route shapes from TFI's GTFS
-# static feed and publish them into the versioned app data bundle in S3
-# (gold/app-data/{pack,shapes}/<version>.json + manifest.json), which installed apps fetch
+# #095: by hand only, as the `app_timetable` Lambda does the same daily (docs/ops.md).
+# Rebuilds the regional bus timetable pack + route shapes from TFI's GTFS static feed and publish them into the versioned app data bundle in S3
+# (gold/app-data/{pack,shapes,rail}/<version>.json + manifest.json), which installed apps fetch
 # through bus_live. Uploading waits for a reviewer to approve the `production-data`
 # environment. A dry run uploads under gold/app-data/staging/ and leaves the live manifest
 # alone (see docs/ops.md for cleaning up staging objects afterwards).
@@ -12,10 +12,6 @@ name: Bus pack refresh
 # AWS_PACK_ROLE_ARN (terraform output github_pack_role_arn) and DATA_BUCKET.
 
 on:
-  schedule:
-    # Mondays 06:17 UTC: clear of the nightly bus_history export (04:00 Irish time), which
-    # also rewrites manifest.json.
-    - cron: '17 6 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -45,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -57,11 +53,11 @@ jobs:
             -o data/gtfs/GTFS_All.zip "$GTFS_URL"
           unzip -l data/gtfs/GTFS_All.zip | tail -n 1
 
-      - name: Build pack + shapes
+      - name: Build pack, shapes and train timetable
         run: uv run commuteer-buses pack --gtfs data/gtfs/GTFS_All.zip --out out/bus-pack.json
 
-      - name: Check part sizes (< 4 MB gzipped each, shapes <= 180 KB raw)
-        run: uv run commuteer-buses publish --check-only --pack out/bus-pack.json --shapes out/bus-shapes.json
+      - name: Check part sizes (< 4 MB gzipped each, shapes <= 420 KB raw)
+        run: uv run commuteer-buses publish --check-only --pack out/bus-pack.json --shapes out/bus-shapes.json --rail out/rail-pack.json
 
       - name: Days left in the bundled fallback pack
         id: bundled
@@ -70,7 +66,7 @@ jobs:
           echo "days_left=$left" >> "$GITHUB_OUTPUT"
           echo "Bundled pack: $left days left (PR threshold $BUNDLED_MIN_DAYS)" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bus-pack
           path: out/
@@ -90,15 +86,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
       - run: uv sync --locked
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bus-pack
           path: out/
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_PACK_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -110,7 +106,7 @@ jobs:
         run: |
           staging=""
           if [ "$DRY_RUN" = "true" ]; then staging="--staging"; fi
-          uv run commuteer-buses publish --pack out/bus-pack.json --shapes out/bus-shapes.json \
+          uv run commuteer-buses publish --pack out/bus-pack.json --shapes out/bus-shapes.json --rail out/rail-pack.json \
             --bucket "$DATA_BUCKET" $staging | tee published.json
           {
             echo "### Published (dry run: $DRY_RUN)"
@@ -135,7 +131,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bus-pack
           path: out/
@@ -145,11 +141,11 @@ jobs:
           DAYS_LEFT: ${{ needs.build.outputs.bundled_days_left }}
         run: |
           branch="chore/bus-pack-$(date -u +%Y%m%d)"
-          cp out/bus-pack.json app/src/data/bus-pack.json
+          cp out/bus-pack.json out/bus-shapes.json out/rail-pack.json app/src/data/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add app/src/data/bus-pack.json
+          git add app/src/data/bus-pack.json app/src/data/bus-shapes.json app/src/data/rail-pack.json
           if git diff --cached --quiet; then echo "Bundled pack already current."; exit 0; fi
           git commit -m "chore: refresh bundled bus pack ($DAYS_LEFT days were left)"
           git push --force-with-lease origin "$branch"

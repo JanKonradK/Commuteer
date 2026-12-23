@@ -48,7 +48,7 @@ export function UpdateBanner({ updates }: { updates: ReturnType<typeof useUpdate
   if (state.kind === "available" || (state.kind === "error" && state.release)) {
     const release = state.release as Release;
     return (
-      <div className="update update-toast glass" role="status">
+      <div className="update update-toast" role="status">
         <BrandLogo size={20} label="" />
         <div className="update-body">
           <strong>Version {release.version} is available</strong>
@@ -68,7 +68,7 @@ export function UpdateBanner({ updates }: { updates: ReturnType<typeof useUpdate
     const pct = state.progress === null ? null : Math.round(state.progress * 100);
     const frac = Math.max(0.05, Math.min(1, (pct ?? 15) / 100));
     return (
-      <div className="update update-toast glass" role="status">
+      <div className="update update-toast" role="status">
         <BrandLogo size={20} label="" />
         <div className="update-body">
           <strong>

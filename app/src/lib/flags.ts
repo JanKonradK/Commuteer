@@ -1,32 +1,28 @@
-// Per-device feature flags for risky surfaces. Every flag is off by default, so the
+// Per-device feature flags for risky surfaces. Defaults are in DEFAULTS below; where one is off, the
 // legacy path runs unless a flag is switched on in Settings › Labs.
 
 import { useSyncExternalStore } from "react";
 import { load, save } from "./storage";
 
-export const FLAG_NAMES = ["raptor", "glass", "island", "rideFgsLocation", "liveUpdates", "cartoTiles", "dataBundle"] as const;
+export const FLAG_NAMES = ["raptor", "island", "rideFgsLocation", "liveUpdates", "dataBundle"] as const;
 export type FlagName = (typeof FLAG_NAMES)[number];
 export type Flags = Record<FlagName, boolean>;
 
 export const FLAG_LABELS: Record<FlagName, string> = {
   raptor: "New journey planner",
-  glass: "Glass design",
   island: "Live activity island",
   rideFgsLocation: "Background location on a ride",
   liveUpdates: "Live update notifications",
-  cartoTiles: "Carto map tiles",
-  dataBundle: "Downloadable data bundle",
+  dataBundle: "Keep timetables up to date",
 };
 
 const KEY = "flags";
 const DEFAULTS: Flags = {
   raptor: true,
-  glass: true,
   island: true,
   rideFgsLocation: true,
   liveUpdates: true,
-  cartoTiles: true,
-  dataBundle: false,
+  dataBundle: true,
 };
 const listeners = new Set<() => void>();
 let snapshot: Flags | null = null;

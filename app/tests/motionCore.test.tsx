@@ -25,14 +25,9 @@ import {
 } from "../src/lib/polyline";
 import { expiresAt, shouldCacheTile, TileCache, createCachedTileLayer, tileBounds, type IndexStore } from "../src/map/tileCache";
 import {
-  CARTO_ATTRIBUTION,
-  CARTO_DARK_URL,
   createBaseLayer,
   OSM_URL,
-  TILE_ERROR_LIMIT,
-  TILES_CARTO_CLASS,
   TILES_INVERT_CLASS,
-  TileErrorCounter,
   tileLayerOptions,
 } from "../src/map/tiles";
 import { frameLoopStats, onFrameEnd, resetFrameLoop, setFrameLoopPaused, subscribeFrame } from "../src/motion/frameLoop";
@@ -698,71 +693,33 @@ describe("polyline (#106)", () => {
 // ---- #118–#119 tiles ------------------------------------------------------------------------
 
 describe("tiles (#118, #119)", () => {
-  it("uses CARTO dark_all with attribution and hygiene options", () => {
-    expect(CARTO_DARK_URL).toContain("basemaps.cartocdn.com/dark_all/");
-    const o = tileLayerOptions("carto", { retina: true, denseScreen: true });
-    expect(o).toMatchObject({ updateWhenIdle: true, keepBuffer: 4, maxNativeZoom: 18, detectRetina: false, r: "@2x" });
+  it("uses key-free OSM tiles with attribution and hygiene options", () => {
+    expect(OSM_URL).toContain("tile.openstreetmap.org");
+    const o = tileLayerOptions({ retina: true, denseScreen: true });
+    expect(o).toMatchObject({ updateWhenIdle: true, keepBuffer: 4, maxNativeZoom: 18, detectRetina: true });
     expect(o.attribution).toContain("OpenStreetMap");
-    expect(o.attribution).toContain("CARTO");
-    expect(CARTO_ATTRIBUTION).toMatch(/© |&copy; /);
   });
 
-  it("turns @2x/retina off under lowfx and Save-Data", () => {
+  it("turns retina off under lowfx and Save-Data", () => {
     document.documentElement.classList.add("lowfx");
-    expect(tileLayerOptions("carto", { denseScreen: true }).r).toBe("");
-    expect(tileLayerOptions("osm-invert", { denseScreen: true }).detectRetina).toBe(false);
+    expect(tileLayerOptions({ denseScreen: true }).detectRetina).toBe(false);
     document.documentElement.classList.remove("lowfx");
     Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } });
-    expect(tileLayerOptions("carto", { denseScreen: true }).r).toBe("");
+    expect(tileLayerOptions({ denseScreen: true }).detectRetina).toBe(false);
     Object.defineProperty(navigator, "connection", { configurable: true, value: undefined });
-    expect(tileLayerOptions("carto", { denseScreen: true }).r).toBe("@2x");
+    expect(tileLayerOptions({ denseScreen: true }).detectRetina).toBe(true);
   });
 
-  it("counts only consecutive errors", () => {
-    const trip = vi.fn();
-    const c = new TileErrorCounter(5, trip);
-    for (let i = 0; i < 4; i++) c.error();
-    c.load();
-    for (let i = 0; i < 4; i++) c.error();
-    expect(trip).not.toHaveBeenCalled();
-    c.error();
-    c.error();
-    expect(trip).toHaveBeenCalledTimes(1);
-  });
-
-  it("falls back to OSM + invert class after 5 consecutive tileerrors", () => {
+  it("adds the inverted base layer and removes it cleanly", () => {
     const div = document.createElement("div");
     document.body.append(div);
     const map = L.map(div, { center: [53.42, -7.94], zoom: 13 });
-    const onMode = vi.fn();
-    const base = createBaseLayer(L, map, { cache: null, onModeChange: onMode });
-    expect(base.mode).toBe("carto");
-    expect(base.layer.getAttribution?.()).toContain("CARTO");
-    expect(div.classList.contains(TILES_CARTO_CLASS)).toBe(true);
-    const carto = base.layer;
-    for (let i = 0; i < TILE_ERROR_LIMIT - 1; i++) carto.fire("tileerror");
-    carto.fire("tileload");
-    for (let i = 0; i < TILE_ERROR_LIMIT - 1; i++) carto.fire("tileerror");
-    expect(base.mode).toBe("carto");
-    carto.fire("tileerror");
-    expect(base.mode).toBe("osm-invert");
-    expect(onMode).toHaveBeenCalledWith("osm-invert");
-    expect(map.hasLayer(carto)).toBe(false);
+    const base = createBaseLayer(L, map, { cache: null });
     expect((base.layer as unknown as { _url: string })._url).toBe(OSM_URL);
     expect(div.classList.contains(TILES_INVERT_CLASS)).toBe(true);
-    expect(div.classList.contains(TILES_CARTO_CLASS)).toBe(false);
     base.destroy();
-    map.remove();
-    div.remove();
-  });
-
-  it("flag off → OSM with invert from the start", () => {
-    const div = document.createElement("div");
-    document.body.append(div);
-    const map = L.map(div, { center: [53.42, -7.94], zoom: 13 });
-    const base = createBaseLayer(L, map, { carto: false, cache: null });
-    expect(base.mode).toBe("osm-invert");
-    expect(div.classList.contains(TILES_INVERT_CLASS)).toBe(true);
+    expect(map.hasLayer(base.layer)).toBe(false);
+    expect(div.classList.contains(TILES_INVERT_CLASS)).toBe(false);
     map.remove();
     div.remove();
   });

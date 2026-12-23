@@ -1,12 +1,10 @@
 // M5 planner UI: TimePicker (#202), WalkSteps (#209), JourneySteps (#210-#212, #228, #229),
-// RouteTimetable (#220) and saved places / recents (#213, #214).
+// saved places / recents (#213, #214).
 
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { atDayMinutes, stepMinutes, TimePicker } from "../src/components/TimePicker";
-import realPackJson from "../src/data/bus-pack.json";
 import type { BusBands } from "../src/lib/busOdds";
-import type { BusPack } from "../src/lib/buses";
 import type { PlanWhen } from "../src/lib/plannerClient";
 import type { Place } from "../src/lib/places";
 import { raptorPlan } from "../src/lib/raptor";
@@ -25,10 +23,8 @@ import {
 import { dublinParts } from "../src/lib/serviceClock";
 import { JourneySteps, legReliability, transferText } from "../src/map/JourneySteps";
 import { formatDistance, parseOsrmSteps, WalkSteps } from "../src/map/WalkSteps";
-import { RouteTimetable, timingGrid } from "../src/views/RouteTimetable";
 import { miniPack, STOP } from "./fixtures/miniPack";
 
-const realPack = realPackJson as unknown as BusPack;
 const stopPt = (i: number) => ({ name: miniPack.stops[i][1], lat: miniPack.stops[i][2], lon: miniPack.stops[i][3] });
 const place = (id: string, name: string, lat = 53.42, lon = -7.94): Place => ({ id, name, subtitle: "", kind: "poi", lat, lon });
 
@@ -216,44 +212,6 @@ describe("#210-#212, #228, #229 JourneySteps", () => {
   it("uses no emoji", () => {
     const { container } = render(<JourneySteps legs={journey().legs} pack={miniPack} bands={bands} fallback={journey().fallback} />);
     expect(container.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
-  });
-});
-
-describe("#220 RouteTimetable", () => {
-  const NOW = new Date(2026, 10, 3, 8, 0).getTime(); // Tue 3 Nov 2026 08:00
-
-  it("builds A1/A2 grids per direction for the next 2 h at the four timing points", () => {
-    const tables = timingGrid(realPack, NOW);
-    expect(new Set(tables.map((t) => t.route))).toEqual(new Set(["A1", "A2"]));
-    expect(tables.length).toBeGreaterThanOrEqual(4);
-    for (const t of tables) {
-      expect(t.rows.length).toBeGreaterThan(0);
-      expect(t.columns.map((c) => c.label)).toEqual(expect.arrayContaining(["Station"]));
-      for (const r of t.rows) {
-        const inWindow = r.times.some((s) => s !== null && s >= 8 * 3600 && s <= 10 * 3600);
-        expect(inWindow).toBe(true);
-      }
-    }
-    const labels = new Set(tables.flatMap((t) => t.columns.map((c) => c.label)));
-    for (const l of ["Station", "Golden Island", "TUS", "Bellanamullia"]) expect(labels.has(l)).toBe(true);
-  });
-
-  it("renders tables and overlays live delays", () => {
-    const [first] = timingGrid(realPack, NOW);
-    const trip = first.rows[0].tripId;
-    render(<RouteTimetable pack={realPack} now={NOW} live={{ [trip]: 240 }} />);
-    expect(screen.getAllByRole("region").length).toBeGreaterThanOrEqual(4);
-    const row = document.querySelector(`tr[data-trip="${trip}"]`)!;
-    expect(row).not.toBeNull();
-    const live = row.querySelectorAll('td[data-live="true"]');
-    expect(live.length).toBeGreaterThan(0);
-    expect(live[0].textContent).toMatch(/\+4$/);
-    expect(screen.getAllByRole("columnheader", { name: "Station" }).length).toBeGreaterThan(0);
-  });
-
-  it("says so when nothing runs", () => {
-    render(<RouteTimetable pack={miniPack} now={NOW} routes={["X9"]} />);
-    expect(screen.getByText("No A1 or A2 departures in the next 2 hours.")).toBeInTheDocument();
   });
 });
 

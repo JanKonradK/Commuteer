@@ -20,6 +20,8 @@ def test_nta_sources_only_added_with_key() -> None:
     with_key = build_sources("secret")
     assert {s.name for s in with_key} == {"irish_rail_trains", "nta_trip_updates", "nta_vehicles"}
     assert all(s.headers == {"x-api-key": "secret"} for s in with_key if s.name.startswith("nta"))
+    # TFI allows one call per key every 60 s
+    assert all(s.interval_s >= 60 for s in with_key if s.name.startswith("nta"))
 
 
 def test_bronze_key_is_partitioned_and_reversible() -> None:

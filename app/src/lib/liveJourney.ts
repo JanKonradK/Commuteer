@@ -6,6 +6,7 @@
 // read back on boot (`getState`, #152), and broadcasts its progress as "rideUpdate" (#177).
 // Plans of any length (bus/train/shuttle/walk legs) are followed via `planJourneyJson` (#226).
 
+import { serviceMs } from "./serviceClock";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { BUS_LIVE_URL, type BusPack } from "./buses";
 import type { Connection, LegTrip } from "./commute";
@@ -51,7 +52,7 @@ const LiveJourney = registerPlugin<{
 export const liveSupported = () => Capacitor.isNativePlatform();
 
 /** Seconds since today's midnight (may exceed a day) to epoch milliseconds. */
-const msAt = (now: number, s: number) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime() + s * 1000; };
+const msAt = serviceMs;
 
 function legJson(t: LegTrip, toName: string, pack: BusPack, now: number) {
   const d = t.busInfo;

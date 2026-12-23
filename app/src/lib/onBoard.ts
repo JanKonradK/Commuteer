@@ -522,8 +522,7 @@ export function analyzeOnBoard(opts: {
     links.sort(
       (a, b) =>
         Number(b.reachesDestination) - Number(a.reachesDestination) ||
-        Number(b.live) - Number(a.live) ||
-        a.departS - b.departS,
+        a.departS - b.departS || Number(b.live) - Number(a.live),
     );
 
     const walkToDestM = destination ? Math.round(haversineM(stop.lat, stop.lon, destination.lat, destination.lon) * 1.3) : undefined;
@@ -624,8 +623,8 @@ export function analyzeOnBoard(opts: {
       const trainCount = bestStop.links.filter((l) => l.kind === "train").length;
       bestStop.bestReason =
         trainCount > 0
-          ? `Main interchange · ${bestStop.links.length} live links incl. Irish Rail`
-          : `Best connection stop · ${bestStop.links.length} onward link${bestStop.links.length === 1 ? "" : "s"}`;
+          ? `${bestStop.links.length} connection${bestStop.links.length === 1 ? "" : "s"}, trains too`
+          : bestStop.links.length ? `${bestStop.links.length} connection${bestStop.links.length === 1 ? "" : "s"} from here` : "";
     }
   }
 

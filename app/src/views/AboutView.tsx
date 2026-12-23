@@ -2,6 +2,7 @@
 // comes from and under which licences. Traffic is stated plainly as inferred.
 import { useEffect, useState } from "react";
 import { BrandLogo } from "../BrandLogo";
+import { Icon } from "../icons";
 import { activeBundleVersions, loadActivePack } from "../lib/dataBundle";
 import { loadModel } from "../lib/model";
 
@@ -42,10 +43,10 @@ export const DATA_SOURCES: readonly DataSource[] = [
     url: "https://www.openstreetmap.org/copyright",
   },
   {
-    name: "CARTO",
-    use: "Basemap tiles",
-    licence: "© CARTO, built on OpenStreetMap data",
-    url: "https://carto.com/attributions",
+    name: "OpenFreeMap & OpenMapTiles",
+    use: "The map's roads, water and place names, drawn with MapLibre",
+    licence: "© OpenMapTiles (CC BY 4.0); MapLibre GL JS (BSD-3-Clause)",
+    url: "https://openfreemap.org/",
   },
   {
     name: "Open-Meteo",
@@ -55,9 +56,15 @@ export const DATA_SOURCES: readonly DataSource[] = [
   },
   {
     name: "OSRM",
-    use: "Walking routes",
+    use: "Walking routes and roads",
     licence: "OSRM (BSD-2-Clause) on OpenStreetMap data (ODbL)",
     url: "https://project-osrm.org/",
+  },
+  {
+    name: "Google Sans Flex",
+    use: "The typeface",
+    licence: "SIL Open Font License 1.1",
+    url: "https://fonts.google.com/specimen/Google+Sans+Flex",
   },
 ];
 
@@ -97,7 +104,7 @@ async function loadAboutInfo(): Promise<AboutInfo> {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="about-row" style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "6px 0" }}>
-      <dt style={{ opacity: 0.72 }}>{label}</dt>
+      <dt style={{ color: "var(--muted)" }}>{label}</dt>
       <dd style={{ margin: 0, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{value}</dd>
     </div>
   );
@@ -107,8 +114,8 @@ function Row({ label, value }: { label: string; value: string }) {
 export function AboutContent({ info }: { info: AboutInfo | null }) {
   const bundleParts = info ? Object.entries(info.bundle).filter(([, v]) => !!v) : [];
   return (
-    <div className="about" style={{ display: "grid", gap: 16, padding: "16px" }}>
-      <header style={{ display: "grid", justifyItems: "center", gap: 8, paddingTop: 8 }}>
+    <div className="about" style={{ display: "grid", gap: 12 }}>
+      <header style={{ display: "grid", justifyItems: "center", gap: 8, padding: "8px 0" }}>
         <BrandLogo variant="lockup" size={56} label="Commuteer" />
       </header>
 
@@ -117,21 +124,21 @@ export function AboutContent({ info }: { info: AboutInfo | null }) {
         {info ? (
           <dl style={{ margin: 0 }}>
             <Row label="App version" value={info.versionName} />
-            <Row label="Delay model trained" value={fmtDate(info.model?.trainedAt)} />
-            <Row
-              label="Training rows"
-              value={info.model?.trainRows != null ? info.model.trainRows.toLocaleString("en-IE") : "unknown"}
-            />
-            <Row label="Model error (MAE)" value={info.model?.maeMin != null ? `${info.model.maeMin.toFixed(2)} min` : "unknown"} />
+            {info.model?.trainedAt && <Row label="Delay model trained" value={fmtDate(info.model.trainedAt)} />}
+            {info.model?.trainRows != null && <Row label="Training rows" value={info.model.trainRows.toLocaleString("en-IE")} />}
+            {info.model?.maeMin != null && <Row label="Model error (MAE)" value={`${info.model.maeMin.toFixed(2)} min`} />}
             <Row label="Timetable valid from" value={info.pack ? fmtDate(info.pack.start) : "unknown"} />
             <Row label="Timetable valid until" value={info.pack ? fmtDate(info.pack.end) : "unknown"} />
-            <Row
-              label="Data bundle"
-              value={bundleParts.length ? bundleParts.map(([k, v]) => `${k} ${v}`).join(" · ") : "Bundled with the app"}
-            />
+            <Row label="Data" value={bundleParts.length ? "Updated since install" : "Bundled with the app"} />
           </dl>
         ) : (
           <p aria-busy="true">Reading build details…</p>
+        )}
+        {bundleParts.length > 0 && (
+          <details className="data-versions">
+            <summary>Data versions<Icon name="chevron" size={16} /></summary>
+            <dl style={{ margin: 0 }}>{bundleParts.map(([k, v]) => <Row key={k} label={k} value={v!} />)}</dl>
+          </details>
         )}
       </section>
 
@@ -142,13 +149,13 @@ export function AboutContent({ info }: { info: AboutInfo | null }) {
 
       <section aria-labelledby="about-sources">
         <h2 id="about-sources">Data sources and licences</h2>
-        <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+        <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 12 }}>
           {DATA_SOURCES.map((s) => (
             <li key={s.name}>
               <a href={s.url} target="_blank" rel="noreferrer">
                 {s.name}
-              </a>{" "}
-              — {s.use}. <span className="licence">{s.licence}</span>
+              </a>
+              <br />{s.use}. <span className="licence">{s.licence}</span>
             </li>
           ))}
         </ul>

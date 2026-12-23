@@ -230,6 +230,22 @@ describe("#057 dedupe by trip", () => {
 });
 
 describe("#195/#197/#198-#201 RAPTOR wiring, live re-timing, rail & shuttles", () => {
+  it("plans another day by the timetable, whatever is on the road now", async () => {
+    setFlag("raptor", true);
+    const fetched = vi.fn().mockRejectedValue(new Error("not for another day"));
+    vi.stubGlobal("fetch", fetched);
+    const list = await planMultiModalJourney({
+      from: stopPlace(STOP.monksland), to: stopPlace(STOP.ballymahon), pack: miniPack, liveBuses: [], traffic: [], stations: [],
+      now: new Date(2026, 9, 27, 20), when: { mode: "arrive", atMs: new Date(2026, 9, 28, 9).getTime() },
+    });
+    const bus = list.find((j) => j.legs.some((l) => l.kind === "bus"))!;
+    // Not from tonight's clock: it leaves in the morning and takes a while.
+    expect(bus.departS).toBeLessThan(9 * 3600);
+    expect(bus.arriveS - bus.departS).toBeGreaterThan(10 * 60);
+    expect(bus.legs.every((l) => !l.live)).toBe(true);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
   it("runs RAPTOR behind flag 'raptor' and re-runs excluding a late feeder that breaks a transfer (#197)", async () => {
     setFlag("raptor", true);
     // Monksland -> Ballymahon via Athlone Stn: A1_420 arrives Athlone Stn at 07:35, 466_460 leaves at 07:40.

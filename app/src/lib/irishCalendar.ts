@@ -2,6 +2,8 @@
 // rush hour on St Stephen's Day or a school run during mid-term.
 // Dates are local (Europe/Dublin) calendar days.
 
+import { dublinParts, serviceDateOf } from "./serviceClock";
+
 const ymd = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 const keyOf = (d: Date) => ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
 
@@ -68,13 +70,13 @@ export function publicHolidays(year: number): Map<string, string> {
 
 /** The name of the public holiday on `d`, or null. */
 export function publicHolidayName(d: Date): string | null {
-  return publicHolidays(d.getFullYear()).get(keyOf(d)) ?? null;
+  const day = serviceDateOf(d);
+  return publicHolidays(Number(day.slice(0, 4))).get(day) ?? null;
 }
 
 /** 24 December to 1 January: most workplaces close, so roads run at off-peak levels. */
 export function isChristmasPeriod(d: Date): boolean {
-  const m = d.getMonth() + 1;
-  const day = d.getDate();
+  const { month: m, day } = dublinParts(d);
   return (m === 12 && day >= 24) || (m === 1 && day === 1);
 }
 
@@ -100,6 +102,6 @@ export const SCHOOL_HOLIDAYS: { from: string; to: string; name: string }[] = [
 
 /** The school holiday containing `d`, or null. */
 export function schoolHolidayName(d: Date): string | null {
-  const k = keyOf(d);
+  const k = serviceDateOf(d);
   return SCHOOL_HOLIDAYS.find((h) => k >= h.from && k <= h.to)?.name ?? null;
 }

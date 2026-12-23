@@ -6,6 +6,7 @@ import { parseOsrmSteps, type WalkStep } from "../map/WalkSteps";
 import { type BusPack, groupStops } from "./buses";
 import { MIDLANDS_STATIONS, type StationWithCoords } from "./irishRail";
 import { fitPersonalWalkSpeedMps } from "./personalStats";
+import { byNumber } from "./format";
 import { haversineM } from "./realWorld";
 import { load, save } from "./storage";
 
@@ -201,7 +202,7 @@ export function busStopPlaces(pack: BusPack): Place[] {
     for (const idx of g.stops) {
       stopRoutes.get(idx)?.forEach((r) => routes.add(r));
     }
-    const routeList = [...routes].sort().slice(0, 6).join(", ");
+    const routeList = [...routes].sort(byNumber).slice(0, 6).join(", ");
     return {
       id: `stop:${g.key}`,
       name: g.name,
@@ -342,6 +343,8 @@ export function searchPlacesLocal(
     if (place.kind === "poi") score += 18;
     if (place.kind === "station") score += 14;
     if (/\bA[12]\b/.test(place.subtitle)) score += 10;
+    // A namesake far away is rarely the one meant.
+    score -= Math.min(30, haversineM(place.lat, place.lon, 53.4239, -7.9407) / 2_000);
     scored.push({ place, score });
   }
   return scored
@@ -694,6 +697,33 @@ export async function fetchWalkRoute(
     return out;
   } catch {
     return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const ROAD_ROUTER_URL = "https://routing.openstreetmap.de/routed-car/route/v1/driving";
+const roadCache = new StoredLru<[number, number][]>("road-lines-v1", 60);
+
+/** The road a vehicle takes past `stops`, for lines nobody has published. Null when unknown. */
+export async function fetchRoadLine(stops: readonly (readonly [number, number])[], timeoutMs = 4000): Promise<[number, number][] | null> {
+  if (stops.length < 2 || stops.length > 25) return null;
+  const path = stops.map(([lat, lon]) => `${lon.toFixed(5)},${lat.toFixed(5)}`).join(";");
+  const cached = roadCache.get(path);
+  if (cached) return cached;
+  await walkLimiter.wait();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${ROAD_ROUTER_URL}/${path}?overview=full&geometries=geojson`, { signal: controller.signal, headers: osmHeaders() });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { routes?: { geometry?: { coordinates?: [number, number][] } }[] };
+    const line = data.routes?.[0]?.geometry?.coordinates?.map(([lon, lat]) => [lat, lon] as [number, number]);
+    if (!line || line.length < 2) return null;
+    roadCache.set(path, line);
+    return line;
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }

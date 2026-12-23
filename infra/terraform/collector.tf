@@ -7,7 +7,7 @@ locals {
       timeout     = 75
       memory      = 256
       ephemeral   = 512
-      description = "Polls realtime feeds every 30 s within a 1-minute window"
+      description = "Polls realtime feeds within a 1-minute window: trains every 30 s, buses every 60 s"
     }
     rail_movements = {
       handler     = "commuteer.collector.handlers.rail_movements"
@@ -19,11 +19,27 @@ locals {
     }
     bus_history = {
       handler     = "commuteer.collector.handlers.bus_history"
-      schedule    = "cron(0 4 * * ? *)"
+      schedule    = "cron(0 6 * * ? *)" # after gtfs_snapshot: trip IDs can change overnight
       timeout     = 900
-      memory      = 3008 # a day of GPS fixes for every bus in Ireland fits comfortably
-      ephemeral   = 2048 # national timetable zip (~200 MB) is unpacked here
+      memory      = 3008 # a day of GPS fixes for every bus in Ireland
+      ephemeral   = 2048 # national timetable zip (~200 MB)
       description = "Nightly: actual bus stop times from GPS + scored live predictions"
+    }
+    app_timetable = {
+      handler     = "commuteer.collector.handlers.app_timetable"
+      schedule    = "cron(30 5 * * ? *)" # after gtfs_snapshot, clear of app_data's manifest write
+      timeout     = 900
+      memory      = 3008
+      ephemeral   = 2048 # national timetable zip (~200 MB)
+      description = "Daily: bus and train timetable for the app (trip IDs change every few days)"
+    }
+    app_data = {
+      handler     = "commuteer.collector.handlers.app_data"
+      schedule    = "cron(0 7 * * ? *)" # after bus_history
+      timeout     = 900
+      memory      = 3008 # four weeks of segment times
+      ephemeral   = 512
+      description = "Nightly: arrival ranges and segment times for the app, from the last 28 days"
     }
     gtfs_snapshot = {
       handler     = "commuteer.collector.handlers.gtfs_snapshot"

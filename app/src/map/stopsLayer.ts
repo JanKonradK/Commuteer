@@ -1,10 +1,12 @@
 // All-stops layer (#121): canvas dots for every stop group at z >= 15, only hubs below.
-// The ring takes the colour of the busiest route at the stop (brand A1/A2/rail, official
-// colour when it passes #109, else neutral). Rebuilt only when the zoom band or pack changes.
+// The ring takes the colour of the busiest route at the stop (A1 and A2 have their own,
+// the rest are slate). Rebuilt only when the zoom band or pack changes.
 
+import { escapeHtml } from "../lib/format";
 import type * as Leaflet from "leaflet";
-import { brand } from "../brand";
-import { type BusPack, routeColor, type StopGroup } from "../lib/buses";
+import { resolveRouteColor, ROUTE_NEUTRAL } from "../brand";
+import { getTheme, onMap, paper } from "../lib/theme";
+import { type BusPack, type StopGroup } from "../lib/buses";
 import { packIndex } from "../lib/packIndex";
 import { canvasSupported } from "./vehicleLayer";
 
@@ -47,7 +49,8 @@ export function stopDots(pack: BusPack): StopDot[] {
       lon: lon / group.stops.length,
       routes,
       hub: routes.length >= HUB_MIN_ROUTES,
-      color: routes.length ? routeColor(pack, routes[0]) : brand.routeRail,
+      // Only the town's own: a dot for every stop in every colour would drown the lines.
+      color: /^A[12]$/.test(routes[0] ?? "") ? resolveRouteColor(routes[0]) : ROUTE_NEUTRAL,
     };
   });
   dotsCache.set(pack, out);
@@ -78,7 +81,7 @@ export class StopsLayer {
 
   update(pack: BusPack | null, zoom: number, visible = true): void {
     const band = zoom >= ALL_STOPS_MIN_ZOOM ? "all" : "hubs";
-    const key = `${visible}|${band}|${pack ? pack.start + pack.stops.length : ""}`;
+    const key = `${getTheme()}|${visible}|${band}|${pack ? pack.start + pack.stops.length : ""}`;
     if (key === this.key) return;
     this.key = key;
     this.group.clearLayers();
@@ -89,11 +92,11 @@ export class StopsLayer {
         renderer: this.renderer,
         radius: d.hub ? 5 : 3.5,
         weight: 2,
-        color: d.color,
-        fillColor: brand.obsidian,
+        color: onMap(d.color),
+        fillColor: paper(),
         fillOpacity: 1,
       })
-        .bindTooltip(d.group.name, { direction: "top", offset: [0, -5] })
+        .bindTooltip(escapeHtml(d.group.name), { direction: "top", offset: [0, -5] })
         .on("click", (ev: Leaflet.LeafletMouseEvent) => {
           if (ev?.originalEvent) this.L.DomEvent.stopPropagation(ev);
           this.onSelect(d);

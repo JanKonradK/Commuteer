@@ -2,30 +2,32 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BusDeparture, BusPack } from "./lib/buses";
-import { getFlag } from "./lib/flags";
+import { escapeHtml, fmtAge } from "./lib/format";
 import { busUncertaintyRadiusM } from "./lib/realWorld";
-import { createBaseLayer } from "./map/tiles";
-import { tripStops, whereBus, whereText } from "./lib/whereBus";
+import { addBasemap } from "./map/basemap";
+import { getTheme } from "./lib/theme";
+import { tripShape } from "./lib/shapes";
+import { onItsRoad, tripStops, whereBus, whereText } from "./lib/whereBus";
 import { Icon } from "./icons";
 import { useNow } from "./ui";
 
 const STALE_GPS_S = 180;
 
-export function ageText(s: number): string {
-  return s < 60 ? `${Math.max(5, Math.round(s / 5) * 5)} s ago` : `${Math.floor(s / 60)} min ago`;
-}
+/** "20 s ago" / "3 min ago": one wording for feed ages everywhere (#282). */
+export const ageText = fmtAge;
 
 /** "● At Moate · 3 stops away · 20 s ago". Nothing when the bus is not on the road yet. */
 export function LiveLine({ pack, d, target, label }: { pack: BusPack; d: BusDeparture; target: "board" | "alight"; label?: string }) {
   const now = useNow();
   if (!d.vehicle) return null;
-  const w = whereBus(tripStops(pack, d.tripId), d.vehicle, target === "board" ? d.fromSeq : d.toSeq, now);
-  if (!w) return null;
+  const seen = whereBus(tripStops(pack, d.tripId), d.vehicle, target === "board" ? d.fromSeq : d.toSeq, now);
+  if (!seen) return null;
+  const w = onItsRoad(seen, d.vehicle, tripShape(pack, d.tripId)?.shape.line);
   const old = w.ageS > STALE_GPS_S;
   return (
     <p className={`live-line${old ? " old" : ""}`} aria-live="polite">
       <span className="live-dot" aria-hidden />
-      <span>{label && <strong>{label} </strong>}{whereText(w, target)}</span>
+      <span>{label && <strong>{label} </strong>}{whereText(w, target).replace(" · ", ", ")}</span>
       <span className="live-age">{old ? `GPS ${ageText(w.ageS)}` : ageText(w.ageS)}</span>
     </p>
   );
@@ -74,8 +76,9 @@ export function BusMap({
           scrollWheelZoom: false, doubleClickZoom: true, boxZoom: false, keyboard: false,
         });
         m.attributionControl.setPrefix(false);
-        // CARTO dark tiles behind flag `cartoTiles`, else OSM inverted in CSS (`.tiles-invert`, #118).
-        createBaseLayer(L, m, { carto: getFlag("cartoTiles") });
+        const base = addBasemap(L, m, getTheme());
+        m.on("unload", () => base.destroy());
+        m.attributionControl.addAttribution("© OpenFreeMap, OpenMapTiles, OpenStreetMap");
         const pts = stops.map((s) => L.latLng(s.lat, s.lon));
         const yours = stops.map((s, i) => (s.seq >= d.fromSeq && s.seq <= d.toSeq ? i : -1)).filter((i) => i >= 0);
         L.polyline(pts, { color: css("--muted"), weight: 3, opacity: 0.6 }).addTo(m);
@@ -85,7 +88,7 @@ export function BusMap({
           L.circleMarker(pts[i], {
             radius: end ? 6 : 3, weight: end ? 2.5 : 1.5, color: end ? css("--accent") : css("--muted"),
             fillColor: css("--ground"), fillOpacity: 1,
-          }).bindTooltip(s.name, { direction: "top", offset: [0, -6], permanent: end && s.seq === (target === "board" ? d.fromSeq : d.toSeq) }).addTo(m);
+          }).bindTooltip(escapeHtml(s.name), { direction: "top", offset: [0, -6], permanent: end && s.seq === (target === "board" ? d.fromSeq : d.toSeq) }).addTo(m);
         });
         const targetStop = stops.find((s) => s.seq === (target === "board" ? d.fromSeq : d.toSeq));
         const focus = [targetStop && L.latLng(targetStop.lat, targetStop.lon), v && L.latLng(v.lat, v.lon)].filter(Boolean) as import("leaflet").LatLng[];

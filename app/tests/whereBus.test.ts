@@ -28,6 +28,11 @@ describe("whereBus", () => {
     expect(whereText(w, "board")).toContain("passed your stop");
   });
 
+  it("does not call a bus's last stop yours when you only look at it", () => {
+    const w = whereBus(stops, at(-7.885), 3, 0)!;
+    expect(whereText(w, "end")).toBe("Heading to S2, the last stop");
+  });
+
   it("counts stops to go when riding", () => {
     const w = whereBus(stops, at(-7.895), 4, 0)!;
     expect(whereText(w, "alight")).toBe("Heading to S1 · 3 stops to go");

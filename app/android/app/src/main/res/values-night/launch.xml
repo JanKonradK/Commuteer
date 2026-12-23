@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "ground" colour in styles.css, light and dark: what shows before the page does. -->
+<resources>
+    <color name="launch_ground">#0C1018</color>
+</resources>

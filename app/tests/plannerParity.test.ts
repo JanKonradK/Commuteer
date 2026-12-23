@@ -10,7 +10,7 @@
 // infeasible and reported, not compared.
 
 import type { BusPack } from "../src/lib/buses";
-import realPackJson from "../src/data/bus-pack.json";
+import realPackJson from "./fixtures/pack-2026-10-28.json";
 import { packIndex } from "../src/lib/packIndex";
 import { ATHLONE_POIS, type Place } from "../src/lib/places";
 import { type PlanLeg, type PlannedJourney, planMultiModalJourney } from "../src/lib/planner";

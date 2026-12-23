@@ -90,3 +90,24 @@ describe("#064 the map survives a tab switch", () => {
     localStorage.clear();
   });
 });
+
+describe("ride bar", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("shows the ride above the tab bar on other tabs, not on the map", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    localStorage.setItem("tab", JSON.stringify("settings"));
+    const { default: App } = await import("../src/App");
+    const { setIslandExtras } = await import("../src/state/rideStore");
+    render(<App />);
+    act(() => setIslandExtras({ live: { tripId: "t1", route: "A2", nextStop: "Kilmartin Ctr", stopsAway: 9, etaMs: Date.now() + 12 * 60_000 } }));
+    const bar = document.querySelector(".live-island.docked");
+    expect(bar).toHaveTextContent("to Kilmartin Ctr");
+    expect(bar!.querySelector('[data-route="A2"]')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Map" }));
+    expect(document.querySelector(".live-island")).toBeNull();
+  });
+});

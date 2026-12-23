@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
@@ -90,7 +90,7 @@ def poll(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 
 def _yesterday_in_ireland() -> date:
-    # The job runs at 02:30 Irish time, when the UTC date always equals the Irish date
+    # The nightly jobs run from 02:30 Irish time, when the UTC date always equals the Irish date
     # (Ireland is UTC+0 or UTC+1). Avoids zoneinfo, as Lambda images may lack tzdata.
     return datetime.now(UTC).date() - timedelta(days=1)
 
@@ -114,7 +114,7 @@ MAX_TRIPS_PER_REQUEST = 50
 MAX_BBOX_VEHICLES = 250
 MAX_BBOX_SPAN_DEG = 2.0  # wider viewports would return most of the country
 MAX_FIX_AGE_S = 600  # older GPS fixes are buses that stopped reporting ("phantoms")
-FEED_CACHE_S = 10  # the collector refreshes the feeds every 30 s
+FEED_CACHE_S = 10  # the collector refreshes the feeds every 60 s
 _feed_cache: dict[str, Any] = {}
 _vehicle_cache: dict[str, Any] = {}
 _wall_clock: Callable[[], float] = time.time  # patched in tests
@@ -320,7 +320,7 @@ def bus_live(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 APP_DATA_PREFIX = "gold/app-data"
 MANIFEST_KEY = f"{APP_DATA_PREFIX}/manifest.json"
-DATA_PARTS = ("pack", "shapes", "bands", "segments")
+DATA_PARTS = ("pack", "shapes", "bands", "segments", "rail")
 # Function URL responses are capped at 6 MB; base64 adds a third, so parts stay below 4 MB.
 MAX_PART_BYTES = 4 * 1024 * 1024
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -451,25 +451,58 @@ def export_app_data(sink: Any, day: date) -> dict[str, Any]:
 
 
 def bus_history(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    from commuteer.buses.history import build_day
+    from commuteer.buses.history import build_day, timetable_keys
 
-    day = (
-        date.fromisoformat(event["date"])
-        if "date" in event
-        else datetime.now(UTC).date() - timedelta(days=1)
-    )
+    day = date.fromisoformat(event["date"]) if "date" in event else _yesterday_in_ireland()
     sink = _sink()
-    zips = [k for k in sink.list_keys("bronze/gtfs_static/") if k.endswith(".zip")]
-    if not zips:
+    keys = timetable_keys(sink, day)
+    if not keys:
+        raise RuntimeError("no timetable snapshot in S3 yet")
+
+    def timetables() -> Iterator[Path]:
+        gtfs = Path("/tmp/gtfs.zip")
+        for key in keys:  # one on disk at a time, downloaded only if it's needed
+            gtfs.write_bytes(sink.get(key))
+            yield gtfs
+
+    stats = build_day(sink, day, timetables())
+    _emit("bus_history_done", date=day.isoformat(), **stats)
+    return {"date": day.isoformat(), **stats}
+
+
+def app_timetable(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """Publish today's bus and train timetable for the app.
+
+    TFI renumbers its trips every few days. Live delays and positions are looked up by trip
+    ID, so a phone with an old timetable finds no live buses at all."""
+    from commuteer.buses.history import timetable_keys
+    from commuteer.buses.pack import build_bundle, build_rail, publish_bundle
+
+    today = date.fromisoformat(event["date"]) if "date" in event else datetime.now(UTC).date()
+    sink = _sink()
+    keys = timetable_keys(sink, today)
+    if not keys:
         raise RuntimeError("no timetable snapshot in S3 yet")
     gtfs = Path("/tmp/gtfs.zip")
-    gtfs.write_bytes(sink.get(sorted(zips)[-1]))  # keys sort by date: newest last
-    stats = build_day(sink, day, gtfs)
-    _emit("bus_history_done", date=day.isoformat(), **stats)
-    # After the day's history is safely written: refresh the app's bands and segments.
-    entries = export_app_data(sink, day)
-    return {
-        "date": day.isoformat(),
-        **stats,
+    gtfs.write_bytes(sink.get(keys[0]))
+    pack, shapes = build_bundle(gtfs, start=today)
+    rail = build_rail(gtfs, start=today)
+    if not pack["trips"] or not rail["trips"]:
+        raise RuntimeError("the timetable snapshot has no buses or no trains")
+    entries = publish_bundle(sink, pack, shapes, today, rail=rail)
+    result = {
+        "date": today.isoformat(),
+        "routes": len(pack["routes"]),
+        "bus_trips": len(pack["trips"]),
+        "train_trips": len(rail["trips"]),
         "app_data": {p: e["version"] for p, e in entries.items()},
     }
+    _emit("app_timetable_done", **result)
+    return result
+
+
+def app_data(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """Refresh the app's bands and segments. Its own job, so it can't cost a day of history."""
+    day = date.fromisoformat(event["date"]) if "date" in event else _yesterday_in_ireland()
+    entries = export_app_data(_sink(), day)
+    return {"date": day.isoformat(), "app_data": {p: e["version"] for p, e in entries.items()}}

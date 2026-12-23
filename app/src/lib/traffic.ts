@@ -2,6 +2,7 @@
 // Primary signal: live bus GPS probes (real buses moving slowly or running late on a corridor).
 // Secondary signal: known Athlone/Midlands pinch points modulated by live weather & peak periods.
 
+import { dublinLocal } from "./serviceClock";
 import type { BusPack } from "./buses";
 import { BAND_PERIODS, bandPeriod, type BandPeriod } from "./busOdds";
 import { isHoliday, publicHolidayName, schoolHolidayName } from "./irishCalendar";
@@ -193,8 +194,9 @@ export const ATHLONE_TRAFFIC_CORRIDORS: CorridorDef[] = [
  * school run and a lighter morning (#047).
  */
 export function peakCongestionFactor(now: Date): { factor: number; label: string | null } {
-  const day = now.getDay(); // 0 Sun .. 6 Sat
-  const h = now.getHours() + now.getMinutes() / 60;
+  const local = dublinLocal(now);
+  const day = local.getDay(); // 0 Sun .. 6 Sat
+  const h = local.getHours() + local.getMinutes() / 60;
   const weekday = day >= 1 && day <= 5;
   if (isHoliday(now)) return { factor: 0.08, label: publicHolidayName(now) };
   const school = schoolHolidayName(now);

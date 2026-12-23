@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import rawPack from "../src/data/bus-pack.json";
+import rawPack from "./fixtures/pack-2026-10-28.json";
 import rawBands from "../src/model/bus-bands.json";
 import type { BusPack } from "../src/lib/buses";
 import type { BusBands } from "../src/lib/busOdds";

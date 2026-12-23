@@ -8,25 +8,16 @@ const COLORS_XML_PATH = resolve(__dirname, "../android/app/src/main/res/values/c
 
 const COLORS = brand.colors;
 
-const TOKEN_TO_CSS: Record<keyof typeof COLORS, string> = {
-  obsidian: "--obsidian",
-  charcoal: "--charcoal",
-  tileTop: "--tile-top",
-  routeA1: "--route-a1",
-  routeA2: "--route-a2",
-  routeRail: "--route-rail",
-  orchid: "--orchid",
-  ultraviolet: "--ultraviolet",
-  good: "--good",
-  warn: "--warn",
-  bad: "--bad",
+const TOKEN_TO_CSS = {
+  // The dark theme is built on the logo's own ground.
+  obsidian: "--ground",
+  charcoal: "--surface",
   fg: "--fg",
-  mono: "--mono",
-};
+} as const;
 
 function parseRootVars(css: string): Map<string, string> {
   const vars = new Map<string, string>();
-  const rootMatch = css.match(/:root\s*\{([\s\S]*?)\}/);
+  const rootMatch = css.match(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\}/);
   if (!rootMatch) return vars;
   const body = rootMatch[1];
   for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
@@ -36,7 +27,7 @@ function parseRootVars(css: string): Map<string, string> {
 }
 
 describe("#305 brandTokens: single source of brand truth", () => {
-  it("every token in brand.json matches :root in styles.css", () => {
+  it("the dark theme uses brand.json's surfaces and text", () => {
     const css = readFileSync(CSS_PATH, "utf8");
     const vars = parseRootVars(css);
     for (const [key, cssVar] of Object.entries(TOKEN_TO_CSS) as Array<[keyof typeof COLORS, string]>) {

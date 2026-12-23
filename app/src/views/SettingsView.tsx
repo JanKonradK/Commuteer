@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Icon } from "../icons";
+import { Icon, placeIcon } from "../icons";
 import { type BusPack, groupStops, loadPack } from "../lib/buses";
+import { useBundlePart } from "../lib/useBundlePart";
 import { type Commute, commuteStore, type Leg } from "../lib/commute";
 import { FLAG_LABELS, FLAG_NAMES, setFlag, useAllFlags } from "../lib/flags";
 import {
@@ -18,6 +19,7 @@ import {
   listRouteTracks,
   subscribeRouteTracks,
 } from "../lib/routeTracks";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { getLowFxSetting, setLowFxSetting } from "../lib/perfMode";
 import { clearPersonalStats, fitPersonalWalkSpeedMps } from "../lib/personalStats";
 import {
@@ -44,9 +46,12 @@ import {
 import { type Shuttle, shuttleStopCoords, stopsOf } from "../lib/shuttles";
 import { load, save } from "../lib/storage";
 import { getReducedMotionOverride, setReducedMotionOverride } from "../motion/useReducedMotion";
-import { WrapSelect } from "../ui";
+import { RouteBar, WrapSelect } from "../ui";
+import { hapticSelect } from "../lib/haptics";
+import { getThemeChoice, setThemeChoice, type ThemeChoice } from "../lib/theme";
 import { type useUpdates, VersionLine } from "../UpdateBanner";
 import { AboutView } from "./AboutView";
+import { TripRecorderSection } from "./TripRecorderSection";
 import { blankShuttle, daysText, ShuttleEditor } from "./ShuttleView";
 
 const ALERT_STOPS_KEY = "alert-default-stops-v1";
@@ -62,7 +67,7 @@ function LegEditor(props: { title: string; leg: Leg; pack: BusPack; shuttles: Sh
       ? groups.map((g) => [g.key, g.name] as const)
       : (shuttle ? stopsOf(shuttle) : []).map((s) => [s, s] as const);
   const pick = (key: "from" | "to") => (
-    <label className="field">
+    <label className="route-field">
       <span className="sr-only">{key === "from" ? "From" : "To"}</span>
       <WrapSelect
         label={`${props.title} ${key}`}
@@ -77,11 +82,11 @@ function LegEditor(props: { title: string; leg: Leg; pack: BusPack; shuttles: Sh
       <legend>{props.title}</legend>
       <label className="field wide">
         <span className="sr-only">Travel by</span>
-        <select
-          aria-label={`${props.title} mode`}
+        <WrapSelect
+          label={`${props.title} mode`}
           value={leg.kind === "bus" ? "bus" : leg.id}
-          onChange={(e) => {
-            const v = e.target.value;
+          options={[["bus", "Bus"], ...props.shuttles.map((s) => [s.id, s.name || "Unnamed shuttle"] as const)]}
+          onChange={(v) => {
             if (v === "bus") props.onChange({ kind: "bus", from: groups[0].key, to: groups[1].key });
             else {
               const s = props.shuttles.find((x) => x.id === v);
@@ -89,17 +94,9 @@ function LegEditor(props: { title: string; leg: Leg; pack: BusPack; shuttles: Sh
               props.onChange({ kind: "shuttle", id: v, from: stops[0] ?? "", to: stops[1] ?? "" });
             }
           }}
-        >
-          <option value="bus">Bus</option>
-          {props.shuttles.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name || "Unnamed shuttle"}
-            </option>
-          ))}
-        </select>
+        />
       </label>
-      {pick("from")}
-      {pick("to")}
+      <RouteBar from={pick("from")} to={pick("to")} onSwap={() => props.onChange({ ...leg, from: leg.to, to: leg.from })} />
     </fieldset>
   );
 }
@@ -148,6 +145,7 @@ function SavedPlacesSection({ pack }: { pack: BusPack | null }) {
                   setQuery("");
                 }}
               >
+                <span className="lead"><Icon name={placeIcon(id)} size={18} /></span>
                 <span className="row-text">
                   <span>{label}</span>
                   <small>{entry ? entry.place.name : "Not set"}</small>
@@ -160,6 +158,7 @@ function SavedPlacesSection({ pack }: { pack: BusPack | null }) {
         {customList.map((entry) => (
           <li key={entry.id} style={{ display: "flex", alignItems: "center" }}>
             <div className="row" style={{ flex: 1 }}>
+              <span className="lead"><Icon name="star" size={18} /></span>
               <span className="row-text">
                 <span>{entry.label}</span>
                 <small>{entry.place.name}</small>
@@ -169,7 +168,6 @@ function SavedPlacesSection({ pack }: { pack: BusPack | null }) {
               className="small-btn"
               aria-label={`Remove ${entry.label}`}
               onClick={() => removeSavedPlace(entry.id)}
-              style={{ marginRight: 10 }}
             >
               Remove
             </button>
@@ -243,7 +241,7 @@ export function SettingsView(props: {
   onOpenAbout?: () => void;
 }) {
   const list = props.shuttles;
-  const [pack, setPack] = useState<BusPack | null>(null);
+  const pack = useBundlePart("pack", loadPack);
   const [commute, setCommute] = useState<Commute>(commuteStore.get);
   const [editing, setEditing] = useState<Shuttle | null>(null);
   const [showAbout, setShowAbout] = useState(false);
@@ -259,10 +257,6 @@ export function SettingsView(props: {
   const [lowFx, setLowFx] = useState<boolean>(getLowFxSetting);
   const [reducedMotion, setReducedMotion] = useState<boolean>(getReducedMotionOverride);
   const [clearedNotice, setClearedNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    void loadPack().then(setPack);
-  }, []);
 
   const update = (c: Commute) => {
     setCommute(c);
@@ -333,6 +327,8 @@ export function SettingsView(props: {
     <section>
       <h1 className="sr-only">Settings</h1>
 
+      <ThemePicker />
+
       {/* 1. Commute (#273, #206, #207) */}
       <h2 className="group-title">Commute</h2>
       <div className="group pad">
@@ -347,6 +343,7 @@ export function SettingsView(props: {
             />
             <label className="inline walk-field" title="Walk between the two legs">
               <Icon name="walk" size={18} />
+              <span>Walk between them</span>
               <input
                 type="number"
                 min={0}
@@ -369,52 +366,20 @@ export function SettingsView(props: {
           <p className="muted">Loading bus stops…</p>
         )}
 
-        <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
-          <div>
-            <small className="muted">Walking speed</small>
-            <div className="choices" role="radiogroup" aria-label="Walking speed">
-              {(["slow", "normal", "fast"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={walkPreset === k}
-                  className={walkPreset === k ? "on" : ""}
-                  onClick={() => selectWalkSpeed(k)}
-                >
-                  {WALK_SPEED_PRESETS[k].label} ({WALK_SPEED_PRESETS[k].kmh} km/h)
-                </button>
-              ))}
-              {personalMps !== null && (
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={walkPreset === "personal"}
-                  className={walkPreset === "personal" ? "on" : ""}
-                  onClick={() => selectWalkSpeed("personal")}
-                >
-                  Personal ({(personalMps * 3.6).toFixed(1)} km/h)
-                </button>
-              )}
-            </div>
+        <div className="walk-prefs">
+          <div className="field">
+            <small className="muted">Walking speed, {(walkPreset === "personal" && personalMps !== null ? personalMps * 3.6 : WALK_SPEED_PRESETS[walkPreset === "personal" ? "normal" : walkPreset].kmh).toFixed(1)} km/h</small>
+            <SegmentedControl<WalkSpeedPreset> label="Walking speed" value={walkPreset} onChange={selectWalkSpeed}
+              options={[
+                ...(["slow", "normal", "fast"] as const).map((k) => ({ value: k, label: WALK_SPEED_PRESETS[k].label })),
+                ...(personalMps !== null ? [{ value: "personal" as const, label: "Personal" }] : []),
+              ]} />
           </div>
 
-          <div>
+          <div className="field">
             <small className="muted">Max walk distance</small>
-            <div className="choices" role="radiogroup" aria-label="Max walk distance">
-              {MAX_WALK_OPTIONS.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={maxWalkM === m}
-                  className={maxWalkM === m ? "on" : ""}
-                  onClick={() => selectMaxWalk(m)}
-                >
-                  {m} m
-                </button>
-              ))}
-            </div>
+            <SegmentedControl label="Max walk distance" value={String(maxWalkM)} options={MAX_WALK_OPTIONS.map((m) => ({ value: String(m), label: `${m} m` }))}
+              onChange={(m) => selectMaxWalk(Number(m) as MaxWalkOption)} />
           </div>
         </div>
       </div>
@@ -451,7 +416,7 @@ export function SettingsView(props: {
 
       {/* 3. Alerts (#273) */}
       <h2 className="group-title">Alerts</h2>
-      <div className="group pad" style={{ display: "grid", gap: 10 }}>
+      <div className="group pad">
         <label className="inline">
           <span>Get-ready alert</span>
           <select
@@ -483,7 +448,7 @@ export function SettingsView(props: {
 
       {/* 4. Display (#273, #252, #233) */}
       <h2 className="group-title">Display</h2>
-      <div className="group pad" style={{ display: "grid", gap: 10 }}>
+      <div className="group pad">
         <label className="inline">
           <input
             type="checkbox"
@@ -493,7 +458,7 @@ export function SettingsView(props: {
               setLowFxSetting(e.target.checked);
             }}
           />
-          Low-power effects (disable blur and animated halos)
+          Save battery on the map
         </label>
         <label className="inline">
           <input
@@ -510,9 +475,9 @@ export function SettingsView(props: {
 
       {/* 5. Data & privacy (#273) */}
       <h2 className="group-title">Data &amp; privacy</h2>
-      <div className="group pad" style={{ display: "grid", gap: 10 }}>
+      <div className="group pad">
         <p className="muted hint" style={{ margin: 0 }}>
-          Saved places, shuttles and walking speed calibration stay on this device and are never uploaded.
+          Saved places, shuttles and walking speed calibration are stored on this device only. Routes and weather send the locations they need to OpenStreetMap&apos;s router and Open-Meteo, and the map asks OpenFreeMap for the area you look at.
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button
@@ -543,17 +508,16 @@ export function SettingsView(props: {
         )}
       </div>
 
+      <TripRecorderSection />
+
       {/* 6. Labs (#005) */}
       <LabsSection />
 
-      {/* 7. QA & Diagnostics (physical-device specs & usage log) */}
-      <QaDiagnosticsSection />
-
-      {/* 8. About (#273, #274) */}
+      {/* 7. About (#273, #274) */}
       <h2 className="group-title">About</h2>
-      <div className="group pad about" style={{ display: "grid", gap: 8 }}>
+      <div className="group pad about">
         <VersionLine updates={props.updates} />
-        <button className="row" onClick={openAbout} style={{ padding: "6px 0" }}>
+        <button className="row" onClick={openAbout}>
           <span className="row-text">
             <span>About Commuteer</span>
             <small>Build info, delay model and open-data licences</small>
@@ -562,6 +526,23 @@ export function SettingsView(props: {
         </button>
       </div>
     </section>
+  );
+}
+
+const THEMES: { id: ThemeChoice; label: string }[] = [
+  { id: "auto", label: "Auto" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+];
+
+function ThemePicker() {
+  const [choice, setChoice] = useState(getThemeChoice);
+  return (
+    <>
+      <h2 className="group-title">Appearance</h2>
+      <SegmentedControl label="Appearance" value={choice} options={THEMES.map(({ id, label }) => ({ value: id, label }))}
+        onChange={(id) => { setChoice(id); setThemeChoice(id); void hapticSelect(); }} />
+    </>
   );
 }
 
@@ -584,8 +565,8 @@ function LabsSection() {
   );
 }
 
-/** On-device QA logger: collects device specs & usage events locally for export. */
-function QaDiagnosticsSection() {
+/** On-device QA logger, shown under About: collects device specs & usage events locally for export. */
+export function QaDiagnosticsSection() {
   const [enabled, setEnabled] = useState(isQaLogEnabled);
   const [count, setCount] = useState(() => getQaEvents().length);
   const [tracks, setTracks] = useState(() => listRouteTracks());
@@ -635,7 +616,7 @@ function QaDiagnosticsSection() {
   return (
     <>
       <h2 className="group-title">QA &amp; Diagnostics</h2>
-      <div className="group pad" style={{ display: "grid", gap: 10 }}>
+      <div className="group pad">
         <p className="muted hint" style={{ margin: 0 }}>
           Collects device specs, frame-rate tier and usage events on this device only. Nothing is sent automatically.
         </p>
@@ -663,7 +644,7 @@ function QaDiagnosticsSection() {
           </span>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <button type="button" className="primary small-btn" onClick={() => void copyReport()}>
+          <button type="button" className="small-btn" onClick={() => void copyReport()}>
             Copy QA report (JSON)
           </button>
           <button type="button" className="small-btn" onClick={() => void shareReport()}>

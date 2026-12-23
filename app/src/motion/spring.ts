@@ -10,6 +10,8 @@ export interface SpringParams {
   mass?: number;
   /** Initial velocity in units per second. */
   velocity?: number;
+  /** Close and slow enough to stop, for springs that move pixels rather than parts of one. */
+  rest?: { x: number; v: number };
 }
 
 export const SPRINGS = {
@@ -154,15 +156,20 @@ export function animate(
 export class SpringValue {
   private cancel: (() => void) | null = null;
   private v = 0;
+  private target = 0;
+  /** Where it is drawn: between two steps when the screen's frames fall there (90 and 120 Hz). */
+  private seen: number;
 
   constructor(
     private x: number,
     private preset: SpringPreset | SpringParams,
     private readonly onUpdate: (x: number, done: boolean) => void,
-  ) {}
+  ) {
+    this.seen = x;
+  }
 
   get value(): number {
-    return this.x;
+    return this.seen;
   }
 
   get velocity(): number {
@@ -176,31 +183,51 @@ export class SpringValue {
   /** Spring to `target`, optionally with a new initial velocity (units/s). */
   to(target: number, opts: AnimateOptions & { preset?: SpringPreset | SpringParams } = {}): void {
     if (opts.preset) this.preset = opts.preset;
-    const velocity = opts.velocity ?? this.v;
-    this.stop();
-    this.cancel = animate(
-      this.x,
-      target,
-      this.preset,
-      (x, v, done) => {
-        this.x = x;
-        this.v = v;
-        if (done) this.cancel = null;
-        this.onUpdate(x, done);
-      },
-      { velocity, reducedMotion: opts.reducedMotion },
-    );
+    this.target = target;
+    if (opts.velocity !== undefined) this.v = opts.velocity;
+    if (opts.reducedMotion ?? isReducedMotion()) {
+      this.stop();
+      this.cancel = animate(target, target, this.preset, () => { this.cancel = null; this.jump(target); }, { velocity: 0, reducedMotion: true });
+      return;
+    }
+    // Already on its way: only the target changes, so no frame is lost.
+    if (this.cancel) return;
+    let carry = 0;
+    this.cancel = subscribeFrame((dtMs) => {
+      const p = resolveSpring(this.preset);
+      let s: SpringState = { x: this.x, v: this.v };
+      let done = s.x === this.target && s.v === 0;
+      for (carry += dtMs / 1000; carry >= SUBSTEP_S && !done; carry -= SUBSTEP_S) {
+        s = substep(s, this.target, p);
+        done = p.rest ? Math.abs(s.x - this.target) < p.rest.x && Math.abs(s.v) < p.rest.v : atRest(s, this.target);
+      }
+      this.x = done ? this.target : s.x;
+      this.v = done ? 0 : s.v;
+      if (done) this.cancel = null;
+      this.seen = done ? this.x : this.x + this.v * carry;
+      this.onUpdate(this.seen, done);
+      return !done;
+    });
+  }
+
+  /** Move what is shown by `dx` at once and head for `target`, without losing speed. */
+  shift(dx: number, target: number): void {
+    this.x += dx;
+    this.seen += dx;
+    this.onUpdate(this.seen, false);
+    this.to(target);
   }
 
   /** Set the value immediately with no animation. */
   jump(x: number): void {
     this.stop();
-    this.x = x;
+    this.x = this.seen = x;
     this.v = 0;
     this.onUpdate(x, true);
   }
 
   stop(): void {
+    this.x = this.seen;
     this.cancel?.();
     this.cancel = null;
   }

@@ -1,13 +1,13 @@
 // #076: with no network at all, the app still shows the offline timetable on every tab,
 // and nothing spins forever.
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 
 const TIME = /\d{2}:\d{2}/;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 28, 8, 0) });
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 23, 8, 0) });
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 });
 afterEach(() => {
@@ -45,15 +45,16 @@ describe("#076 offline", () => {
     await settled(c);
   }, 15000);
 
-  it("Timetables: trains fail gracefully", async () => {
+  it("Timetables: trains come from the timetable too", async () => {
     const c = open("timetables", { timetableMode: "train" });
+    await waitFor(() => expect(c.textContent).toMatch(TIME), { timeout: 8000 });
     await settled(c);
   }, 15000);
 
-  it("Map draws timetable buses and traffic", async () => {
+  it("Map draws timetable buses", async () => {
     const c = open("map");
-    await waitFor(() => expect(c.textContent).toMatch(/0 live GPS · \d+ estimated/), { timeout: 8000 });
-    expect(c.textContent).toMatch(/traffic areas/);
+    fireEvent.click(await waitFor(() => within(c).getByLabelText("Map layers")));
+    await waitFor(() => expect(c.textContent).toMatch(/\d+ buses from the timetable/), { timeout: 8000 });
     await settled(c);
   }, 15000);
 });

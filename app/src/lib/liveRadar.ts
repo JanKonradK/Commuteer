@@ -46,7 +46,8 @@ import {
   zoneExtraMinForStops,
 } from "./traffic";
 import type { WeatherHour } from "./weather";
-import { whereBus, whereText } from "./whereBus";
+import { projectPointToPolyline } from "./polyline";
+import { onItsRoad, whereBus, whereText } from "./whereBus";
 
 export interface LiveBusOnMap {
   tripId: string;
@@ -654,8 +655,9 @@ export async function fetchRadarSnapshot(opts: {
     if (hasGps && vehicle) {
       lat = vehicle.lat;
       lon = vehicle.lon;
-      const w = whereBus(meta.stops, vehicle, meta.stops[meta.stops.length - 1].seq, nowMs - ageSkewMs);
-      statusText = w ? whereText(w, "alight") : `Heading to ${meta.headsign}`;
+      const seen = whereBus(meta.stops, vehicle, meta.stops[meta.stops.length - 1].seq, nowMs - ageSkewMs);
+      const w = seen && onItsRoad(seen, vehicle, shape?.shape.line);
+      statusText = w ? whereText(w, "end") : `Heading to ${meta.headsign}`;
       const nextIdx = w?.next ? meta.stops.findIndex((s) => s.seq === w.next!.seq) : -1;
       const nextServed = nextIdx >= 0 ? meta.stops.slice(nextIdx).find(served) : undefined;
       nextStopName = nextServed?.name ?? w?.atStop?.name ?? meta.headsign;
@@ -674,15 +676,16 @@ export async function fetchRadarSnapshot(opts: {
         pos = { lat: s.lat, lon: s.lon, distanceAlongRouteM: 0, segmentIndex: before ? 0 : Math.max(0, meta.stops.length - 2), progress: before ? 0 : 1 };
       }
       if (!pos) continue;
-      lat = pos.lat;
-      lon = pos.lon;
+      // On its road, also where the timetable only gives straight lines between stops.
+      const road = shape && shape.shape.line.length > 1 ? projectPointToPolyline([pos.lat, pos.lon], shape.shape.line) : null;
+      [lat, lon] = road && road.offsetM < 5000 ? road.point : [pos.lat, pos.lon];
       const upcoming = meta.stops.slice(Math.min(meta.stops.length - 1, pos.segmentIndex + 1)).find(served);
       nextStopName = upcoming?.name ?? meta.headsign;
       statusText = canceled
         ? `Cancelled · ${meta.route} to ${meta.headsign}`
         : meta.startMin > nowMin
           ? `Starts from ${meta.stops[0].name} in ${Math.max(1, Math.round(meta.startMin - nowMin))} min`
-          : `Estimated near ${nextStopName} (no live GPS yet)`;
+          : `Next stop ${nextStopName} (no live GPS yet)`;
     }
 
     buses.push({

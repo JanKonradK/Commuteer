@@ -19,12 +19,27 @@ export type BrandToken =
 
 export const brand: Readonly<Record<BrandToken, string>> = brandJson.colors;
 
-/** Brand-owned route colours (A1, A2 and rail); other routes use official/neutral colours. */
+/** Every bus route has a colour, the same everywhere: its number, its label on the map, its line.
+ *  They are equally strong, so none shouts, and white text reads on all of them. Trains are slate.
+ *  (brand.json's route colours are the brighter ones in the logo.) */
+export const ROUTE_NEUTRAL = "#4A5872";
 export const ROUTE_COLORS: Readonly<Record<"A1" | "A2" | "rail", string>> = {
-  A1: brand.routeA1,
-  A2: brand.routeA2,
-  rail: brand.routeRail,
+  A1: "#0A7896",
+  A2: "#8A3FC7",
+  rail: ROUTE_NEUTRAL,
 };
+/** What the other routes take their colour from. No red or amber: those mean trouble. */
+export const BUS_COLORS = {
+  green: "#1B763A", sea: "#107368", steel: "#1867A3", indigo: "#4F4AB9", orchid: "#9E3699", pink: "#9F2E7D", olive: "#5E6B10",
+} as const;
+/** Buses you see side by side at Athlone station differ. The rest go by their name. */
+const OWN: Record<string, keyof typeof BUS_COLORS> = {
+  "466": "green", "70": "steel", "72": "pink", "73": "olive", "190": "indigo", "819": "olive", "22": "sea", "23": "orchid", "721": "indigo", "763": "pink",
+};
+export const SHUTTLE_COLOR = BUS_COLORS.steel;
+
+/** The journey you picked. Same as `--accent` in styles.css. */
+export const PICKED = "#2563EB";
 
 /** Status colour for a delay in minutes (negative = early): on time, slightly late, late. */
 export function delayColor(delayMin: number): string {
@@ -40,17 +55,7 @@ export function trafficColor(level: TrafficLevel): string {
   return level === "free" ? brand.good : level === "slow" ? brand.warn : brand.bad;
 }
 
-// ---- Route colour resolver (#109) ---------------------------------------------------------
-// Brand owns A1, A2 and rail. Any other route may use its official GTFS `route_color` only if
-// it reads on obsidian (contrast >= 3:1) and its OKLCH hue sits >= 40 deg from every status
-// hue (so a route never looks like "late" or "on time"); achromatic colours (C < 0.05) are
-// exempt from the hue rule. Everything else is neutral.
-
-/** Neutral route colour for regional routes whose official colour fails the rule. */
-export const ROUTE_NEUTRAL = "#9A9AA4";
-export const ROUTE_CONTRAST_MIN = 3;
-export const ROUTE_HUE_MIN_DEG = 40;
-export const ROUTE_CHROMA_MIN = 0.05;
+// ---- Colour maths and the route colour resolver (#109) -------------------------------------
 
 function hexToSrgb(hex: string): [number, number, number] | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -91,24 +96,13 @@ export function hueDistance(a: number, b: number): number {
   return d > 180 ? 360 - d : d;
 }
 
-/** True when an official colour may be rendered for a non-brand route. */
-export function officialColorAllowed(hex: string): boolean {
-  if (!hexToSrgb(hex)) return false;
-  if (contrastRatio(hex, brand.obsidian) < ROUTE_CONTRAST_MIN) return false;
-  const c = oklch(hex);
-  if (c.C < ROUTE_CHROMA_MIN) return true;
-  return [brand.good, brand.warn, brand.bad].every((s) => hueDistance(c.h, oklch(s).h) >= ROUTE_HUE_MIN_DEG);
-}
-
-/** The colour a route is drawn in. `official` is the pack's `route_color` (with or without #). */
-export function resolveRouteColor(route: string, official?: string | null): string {
+/** The colour a route is drawn in. */
+export function resolveRouteColor(route: string): string {
   const r = route.trim().toUpperCase();
-  if (r === "A1") return ROUTE_COLORS.A1;
-  if (r === "A2") return ROUTE_COLORS.A2;
-  if (r === "RAIL" || r === "TRAIN") return ROUTE_COLORS.rail;
-  if (official) {
-    const hex = `#${official.replace(/^#/, "").toUpperCase()}`;
-    if (officialColorAllowed(hex)) return hex;
-  }
-  return ROUTE_NEUTRAL;
+  if (r === "A1" || r === "A2") return ROUTE_COLORS[r];
+  if (r === "SHUTTLE") return SHUTTLE_COLOR;
+  if (!/^[A-Z]{0,4}\d+[A-Z]?$/.test(r)) return ROUTE_NEUTRAL; // a train line
+  if (OWN[r]) return BUS_COLORS[OWN[r]];
+  const all = Object.values(BUS_COLORS);
+  return all[[...r].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) % all.length];
 }

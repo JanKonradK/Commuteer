@@ -6,6 +6,7 @@ import { type BusDeparture, type BusPack, busDepartures, groupStops, type StopGr
 import { type BusBands, chanceCatch, type DelayDist, delayDist, range80 } from "./busOdds";
 import type { Place } from "./places";
 import { estimateRealWorldBus, tripStopSchedule } from "./realWorld";
+import { secondsIntoDay } from "./serviceClock";
 import { load, save } from "./storage";
 import { type Shuttle, shuttleStopCoords, shuttleTrips } from "./shuttles";
 
@@ -44,6 +45,7 @@ export interface Connection {
   positionUncertain?: boolean;
   underway?: boolean; // already departed: you may be on it
   catchChance?: number; // P(you make the change), from measured bus delay spreads
+  ifMissed?: LegTrip; // what to take instead when you do not make it
 }
 
 export type JourneyStage = "start" | "first" | "transfer" | "secondStop" | "second";
@@ -112,13 +114,19 @@ function legTrips(
   if (leg.kind === "shuttle") {
     const s = shuttles.find((x) => x.id === leg.id);
     if (!s) return [];
-    return shuttleTrips(s, leg.from, leg.to, now, afterS - UNDERWAY_LOOKBACK_S).map((t) => ({
+    // Tomorrow's trips too, so a morning bus finds its morning shuttle the evening before.
+    const tomorrow = new Date(now.getTime() + DAY_S * 1000);
+    const trips = [
+      ...shuttleTrips(s, leg.from, leg.to, now, afterS - UNDERWAY_LOOKBACK_S).map((t) => [t, 0] as const),
+      ...shuttleTrips(s, leg.from, leg.to, tomorrow, 0).map((t) => [t, DAY_S] as const),
+    ].filter(([t, day]) => t.departS + day <= afterS + horizonMin * 60);
+    return trips.map(([t, day]) => ({
       kind: "shuttle",
       label: s.name,
-      departS: t.departS,
-      arriveS: t.arriveS,
-      scheduledDepartS: t.departS,
-      scheduledArriveS: t.arriveS,
+      departS: t.departS + day,
+      arriveS: t.arriveS + day,
+      scheduledDepartS: t.departS + day,
+      scheduledArriveS: t.arriveS + day,
       live: false,
       canceled: false,
     }));
@@ -130,6 +138,7 @@ function legTrips(
   return busDepartures(pack, from, to, now, horizonMin, 120).map((d) => fromBus(d));
 }
 
+const DAY_S = 86_400;
 /** Trips are kept this long after departure so a bus you are on stays in the app. */
 const UNDERWAY_LOOKBACK_S = 3 * 3600;
 
@@ -147,14 +156,14 @@ export async function planCommute(
   context: JourneyContext = { stage: "start" },
   bands?: BusBands,
 ): Promise<CommutePlan> {
-  const nowS = (now.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 1000;
+  const nowS = secondsIntoDay(now);
   const requestedWalk = context.walkMinOverride ?? commute.walkMin;
   const walkMin = context.stage === "secondStop" || context.stage === "second" ? 0 : Number.isFinite(requestedWalk) ? Math.min(60, Math.max(0, requestedWalk)) : 5;
   const warnings: string[] = [];
   if (context.stage === "first" && !context.first) {
     return { connections: [], underway: [], warnings: ["Waiting for phone location to update the remaining journey."], walkMin, feedAt: null, fetchedAt: Date.now() };
   }
-  let firstLegs = legTrips(commute.legs[0], pack, shuttles, now, nowS, 720);
+  let firstLegs = legTrips(commute.legs[0], pack, shuttles, now, nowS, 960);
   if (context.stage === "first" && context.first) firstLegs = [context.first];
   if (context.stage === "transfer" || context.stage === "secondStop" || context.stage === "second") {
     firstLegs = [{ kind: "walk", label: "Your current position", departS: nowS, arriveS: nowS,
@@ -162,15 +171,15 @@ export async function planCommute(
   }
   const legs = [
     firstLegs,
-    context.stage === "second" && context.second ? [context.second] : legTrips(commute.legs[1], pack, shuttles, now, nowS, 900),
+    context.stage === "second" && context.second ? [context.second] : legTrips(commute.legs[1], pack, shuttles, now, nowS, 1080),
   ];
   const buses = legs.flat().flatMap((t) => t.busInfo ? [t.busInfo] : []);
   let updated = buses;
   try {
     updated = await withLiveDelays(buses, 8000, { pack });
-    if (updated.some((d) => d.feedStale)) warnings.push("Live times delayed. Routes use the timetable for now.");
+    if (updated.some((d) => d.feedStale)) warnings.push("Live times delayed, using the timetable.");
   } catch {
-    warnings.push("Live bus times unavailable. Routes use the timetable. Refresh before you leave.");
+    warnings.push("Live bus times unavailable, using the timetable.");
   }
   let i = 0;
   const [allFirsts, allSeconds] = legs.map((trips) => trips.map((t) => t.busInfo ? fromBus(updated[i++], pack, now, nowS) : t)
@@ -185,6 +194,7 @@ export async function planCommute(
     // A later express bus can arrive before an earlier slow service.
     const second = seconds.filter((t) => context.stage === "second" || t.departS >= ready)
       .sort((a, b) => a.arriveS - b.arriveS || b.departS - a.departS)[0] ?? null;
+    const ifMissed = second && context.stage !== "second" ? seconds.filter((t) => t.departS > second.departS).sort((a, b) => a.arriveS - b.arriveS)[0] : undefined;
     const scheduledReady = first.scheduledArriveS + walkMin * 60;
     const scheduledSecond = seconds.filter((t) => t.scheduledDepartS >= scheduledReady)
       .sort((a, b) => a.scheduledArriveS - b.scheduledArriveS || b.scheduledDepartS - a.scheduledDepartS)[0];
@@ -196,6 +206,7 @@ export async function planCommute(
       longWait: !!second && second.departS - ready > 120 * 60,
       positionUncertain: context.stage === "first" && first.arriveS < nowS,
       catchChance: second && bands ? catchOdds(first, second, walkMin, bands, nowS) : undefined,
+      ifMissed,
     };
   };
   const all = firsts.map(connect);
@@ -219,7 +230,9 @@ export async function planCommute(
   }
   const options = [...best.values()];
   const complete = options.filter((c) => c.second);
-  const results = complete.length ? complete : options;
+  // Nobody leaves tonight to wait at the change until morning when they can leave in the morning.
+  const sane = complete.filter((c) => !c.overnight);
+  const results = sane.length ? sane : complete.length ? complete : options;
   const feedTimes = updated.flatMap((d) => d.feedAt ? [d.feedAt] : []);
   return {
     connections: results.sort((a, b) =>

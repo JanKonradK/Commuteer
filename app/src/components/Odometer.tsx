@@ -156,7 +156,7 @@ function Glyphs({ text, direction, reduced, roll }: { text: string; direction: "
           );
         }
         return (
-          <span key={`s${key}`} className="odo-sym" style={{ display: "inline-block" }}>
+          <span key={`s${key}`} className="odo-sym" style={{ display: "inline-block", whiteSpace: "pre" }}>
             {ch}
           </span>
         );

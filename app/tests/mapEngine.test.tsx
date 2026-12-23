@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import L from "leaflet";
-import { brand, contrastRatio, hueDistance, officialColorAllowed, oklch, resolveRouteColor, ROUTE_NEUTRAL } from "../src/brand";
-import { type BusDeparture, type BusPack, groupStops, routeColor, stopBoardDepartures } from "../src/lib/buses";
+import { resolveRouteColor, ROUTE_COLORS, ROUTE_NEUTRAL } from "../src/brand";
+import { type BusDeparture, type BusPack, groupStops, stopBoardDepartures } from "../src/lib/buses";
 import { parseStationBoard, parseXml } from "../src/lib/irishRail";
 import type { LiveBusOnMap } from "../src/lib/liveRadar";
 import { encodePolyline, type LatLon, polylineLengthM } from "../src/lib/polyline";
@@ -22,16 +22,19 @@ import { liveHeadways, scheduledHeadwayMin } from "../src/lib/routeLive";
 import type { SegmentsTable } from "../src/lib/segments";
 import { decodedShape, type ShapesFile, tripShape } from "../src/lib/shapes";
 import { analyzeTraffic, corridorPolylineFromShapes, corridorSpeedSeries, dbscan, isDwelling, type TrafficProbe } from "../src/lib/traffic";
-import { MapLegend } from "../src/map/MapLegend";
+import { LEGEND_ITEMS, MapLegend } from "../src/map/MapLegend";
 import { RouteExplorer } from "../src/map/RouteExplorer";
 import { StationBoard } from "../src/map/StationBoard";
 import { StopBoard } from "../src/map/StopBoard";
 import { ALL_STOPS_MIN_ZOOM, stopDots, stopsForZoom } from "../src/map/stopsLayer";
 import {
   GLIDE_SNAP_M,
+  groupLabels,
   haloTrips,
+  deadReckon,
+  lateBadge,
   shortestArc,
-  tangentHeading,
+  headingReach, tangentHeading,
   type VehicleItem,
   VehicleLayer,
   vehicleAriaLabel,
@@ -122,29 +125,12 @@ describe("#107/#108 road geometry", () => {
 // ---- #109 route colours --------------------------------------------------------------------------
 
 describe("#109 route colours", () => {
-  it("brand owns A1, A2 and rail", () => {
-    expect(resolveRouteColor("A1", "FF0000")).toBe(brand.routeA1);
-    expect(resolveRouteColor("a2")).toBe(brand.routeA2);
-    expect(resolveRouteColor("RAIL")).toBe(brand.routeRail);
-  });
-
-  it("uses an official colour only if it reads on obsidian and is far from status hues", () => {
-    expect(officialColorAllowed("#000080")).toBe(false); // navy: contrast < 3
-    expect(officialColorAllowed("#2E7D32")).toBe(false); // green ~ "good"
-    expect(officialColorAllowed("#E53935")).toBe(false); // red ~ "bad"
-    expect(resolveRouteColor("466", "2E7D32")).toBe(ROUTE_NEUTRAL);
-    expect(resolveRouteColor("70", "D17CF5")).toBe("#D17CF5");
-    expect(resolveRouteColor("70", "zzz")).toBe(ROUTE_NEUTRAL);
-  });
-
-  it("every rendered colour passes the rule", () => {
-    for (const c of ["#1E88E5", "#8E24AA", "#F9A825", "#00897B", "#FFFFFF", "#CCCCCC", "#D17CF5"]) {
-      const out = resolveRouteColor("99", c);
-      expect(contrastRatio(out, brand.obsidian)).toBeGreaterThanOrEqual(3);
-      const o = oklch(out);
-      if (o.C >= 0.05) for (const s of [brand.good, brand.warn, brand.bad]) expect(hueDistance(o.h, oklch(s).h)).toBeGreaterThanOrEqual(40);
-    }
-    expect(routeColor(miniPack, "466")).toBe(ROUTE_NEUTRAL);
+  it("every bus has its own, trains are slate", () => {
+    expect(resolveRouteColor("a2")).toBe(ROUTE_COLORS.A2);
+    expect(resolveRouteColor("A1")).toBe(ROUTE_COLORS.A1);
+    for (const r of ["466", "70", "850", "ATH1", "120C"]) expect(resolveRouteColor(r)).not.toBe(ROUTE_NEUTRAL);
+    expect(resolveRouteColor("mu2 ")).toBe(resolveRouteColor("MU2"));
+    for (const r of ["RAIL", "Dublin – Galway"]) expect(resolveRouteColor(r)).toBe(ROUTE_NEUTRAL);
   });
 });
 
@@ -167,6 +153,91 @@ function makeMap() {
   return { map, el };
 }
 
+describe("shared labels", () => {
+  const at = (id: string, x: number, y = 0, w = 40) => ({ id, x, y, w });
+
+  it("joins labels that touch and leaves the rest alone", () => {
+    expect(groupLabels([at("a", 0), at("b", 30), at("c", 300)])).toEqual([["a", "b"], ["c"]]);
+    expect(groupLabels([at("a", 0), at("b", 0, 40)])).toEqual([["a"], ["b"]]);
+  });
+
+  it("joins again when the wider shared label reaches a neighbour", () => {
+    expect(groupLabels([at("a", 0), at("b", 5), at("c", 58)])).toEqual([["a", "b", "c"]]);
+  });
+
+  it("glides no further than the next stop between fixes", () => {
+    const line: [number, number][] = [[53.42, -7.94], [53.44, -7.94]];
+    const at = (stopM: number | null) => deadReckon({ shapeLine: line, alongM: 100, speedMps: 20, stopM }, 60)![0];
+    expect(at(300)).toBeLessThan(at(null));
+    expect((at(300) - 53.42) * 111_195).toBeCloseTo(300, -1);
+    expect((at(90) - 53.42) * 111_195).toBeCloseTo(100, -1);
+  });
+
+  it("shows minutes late from 2 minutes, only with live GPS", () => {
+    expect(lateBadge(item(1, { delayMin: 5 }))).toBe("+5m");
+    expect(lateBadge(item(1, { delayMin: -3 }))).toBe("\u22123m");
+    expect(lateBadge(item(1, { delayMin: 1 }))).toBe("");
+    expect(lateBadge(item(1, { delayMin: 5, hasGps: false }))).toBe("");
+  });
+
+  describe("on the map", () => {
+    const here = { lat: 53.42, lon: -7.94 };
+    const setup = (n: number) => {
+      const { map, el } = makeMap();
+      const onSelect = vi.fn();
+      const layer = new VehicleLayer(L, map, { renderer: L.svg(), onSelect });
+      layer.update(Array.from({ length: n }, (_, i) => item(i, { ...here, color: i % 2 ? "#33D6F5" : "#9AA5FF" })), { zoom: 14, reducedMotion: true });
+      const labels = [...el.querySelectorAll<HTMLElement>(".map-vehicle-wrap:not(.v-merged)")];
+      return { map, layer, onSelect, labels, done: () => { layer.destroy(); map.remove(); el.remove(); } };
+    };
+
+    it("puts buses in one place on one label, each part in its own colour and tappable", () => {
+      const { labels, onSelect, done } = setup(2);
+      expect(labels).toHaveLength(1);
+      const parts = [...labels[0].querySelectorAll<HTMLElement>("button[data-trip]")];
+      expect(parts.map((p) => p.dataset.trip).sort()).toEqual(["T0", "T1"]);
+      expect(new Set(parts.map((p) => p.style.getPropertyValue("--vc"))).size).toBe(2);
+      for (const p of parts) {
+        p.click();
+        expect(onSelect).toHaveBeenLastCalledWith(p.dataset.trip);
+      }
+      expect(onSelect).toHaveBeenCalledTimes(2);
+      done();
+    });
+
+    it("counts the rest beyond three and zooms in on them", () => {
+      const { labels, map, onSelect, done } = setup(7);
+      const more = labels[0].querySelector<HTMLElement>(".more")!;
+      expect(more.textContent).toBe("4 more");
+      const zoom = vi.spyOn(map, "setView");
+      more.click();
+      expect(zoom).toHaveBeenCalledWith(expect.anything(), 16);
+      expect(onSelect).not.toHaveBeenCalled();
+      done();
+    });
+
+    it("keeps the bus you are on out of shared labels and hides what stands on it", () => {
+      const { layer, map, done } = setup(3);
+      layer.update([item(0, here), item(1, here), item(2, here)], { zoom: 14, reducedMotion: true, riderTripId: "T1" });
+      const pane = map.getPane("markerPane")!;
+      expect(pane.querySelectorAll(".shared")).toHaveLength(0);
+      const seen = [...pane.querySelectorAll<HTMLElement>(".map-vehicle-wrap:not(.v-merged) [data-trip]")];
+      expect(seen.map((x) => x.dataset.trip)).toEqual(["T1"]);
+      layer.update([item(0, here), item(1, here), item(2, here)], { zoom: 14, reducedMotion: true });
+      expect(pane.querySelectorAll(".map-vehicle-wrap:not(.v-merged)")).toHaveLength(1);
+      done();
+    });
+
+    it("splits the label again when the buses part", () => {
+      const { layer, map, done } = setup(2);
+      layer.update([item(0, here), item(1, { ...here, lat: 53.45 })], { zoom: 14, reducedMotion: true });
+      expect(map.getPane("markerPane")!.querySelectorAll(".v-merged")).toHaveLength(0);
+      expect(map.getPane("markerPane")!.querySelectorAll(".shared")).toHaveLength(0);
+      done();
+    });
+  });
+});
+
 describe("vehicle layer", () => {
   let map: L.Map;
   let el: HTMLElement;
@@ -182,7 +253,7 @@ describe("vehicle layer", () => {
   it("#110 diffs 60 buses with 0 marker re-creations and keeps an open tooltip", () => {
     const layer = new VehicleLayer(L, map, { renderer: L.svg() });
     const ctx = { zoom: 14, reducedMotion: true };
-    const buses = Array.from({ length: 60 }, (_, i) => item(i));
+    const buses = Array.from({ length: 60 }, (_, i) => item(i, { lat: 53.42 + i * 0.01 })); // too far apart to share a label
     layer.update(buses, ctx);
     expect(layer.stats.created).toBe(60);
     const m5 = layer.entries.get("T5")!.marker;
@@ -241,11 +312,16 @@ describe("vehicle layer", () => {
     expect(Math.abs(shortestArc(0, 180))).toBe(180); // either way round is shortest
     expect(tangentHeading([[53.42, -7.95], [53.42, -7.94]], 100)).toBeCloseTo(90, 0);
     expect(tangentHeading([[53.42, -7.95], [53.43, -7.95]], 100)).toBeCloseTo(0, 0);
+    // Zoomed out, a jog in the road too small to see does not turn the arrow.
+    const jog: [number, number][] = [[53.42, -7.95], [53.42, -7.92], [53.421, -7.92], [53.421, -7.89]];
+    const at = 2040;
+    expect(tangentHeading(jog, at, headingReach(16))).toBeLessThan(45);
+    expect(tangentHeading(jog, at, headingReach(11))).toBeGreaterThan(80);
   });
 
   it("#113/#114 at most 3 halos on the SVG halo pane; static under reduced motion", () => {
     const layer = new VehicleLayer(L, map, { renderer: L.svg() });
-    const buses = Array.from({ length: 10 }, (_, i) => item(i));
+    const buses = Array.from({ length: 10 }, (_, i) => item(i, { gpsAgeS: 90 }));
     expect(haloTrips(buses, { zoom: 14, riderTripId: "T1", selectedTripId: "T2", hoverTripId: "T3" })).toEqual(["T1", "T2", "T3"]);
     layer.update(buses, { zoom: 14, riderTripId: "T1", selectedTripId: "T2", hoverTripId: "T3", reducedMotion: false });
     expect(layer.haloCount).toBe(3);
@@ -253,6 +329,12 @@ describe("vehicle layer", () => {
     expect(pane.querySelectorAll("path").length).toBeLessThanOrEqual(3);
     expect(pane.querySelectorAll("path.halo.live").length).toBe(3);
     layer.update(buses, { zoom: 14, riderTripId: "T1", reducedMotion: true });
+    expect(layer.haloCount).toBe(1);
+    // A fresh position needs no halo, until "How sure each position is" is on.
+    const fresh = [item(1, { gpsAgeS: 20 })];
+    layer.update(fresh, { zoom: 14, riderTripId: "T1", reducedMotion: true });
+    expect(layer.haloCount).toBe(0);
+    layer.update(fresh, { zoom: 14, riderTripId: "T1", showRadius: true, reducedMotion: true });
     expect(layer.haloCount).toBe(1);
     // A no-GPS bus never gets a halo.
     expect(haloTrips([item(1, { hasGps: false })], { zoom: 14, riderTripId: "T1" })).toEqual([]);
@@ -266,6 +348,8 @@ describe("vehicle layer", () => {
     layer.update(buses, { zoom: 14, reducedMotion: true });
     expect(layer.corridorCount).toBe(0);
     layer.update(buses, { zoom: 14, selectedTripId: "T2", reducedMotion: true });
+    expect(layer.corridorCount).toBe(0); // only once "How sure each position is" is on
+    layer.update(buses, { zoom: 14, selectedTripId: "T2", showRadius: true, reducedMotion: true });
     expect(layer.corridorCount).toBe(2);
     layer.destroy();
   });
@@ -294,6 +378,9 @@ describe("vehicle layer", () => {
     expect(vehicleAriaLabel({ route: "A1", headsign: "TUS", canceled: false, hasGps: true, gpsAgeS: 20, delayMin: 2 })).toBe(
       "A1 to TUS, 2 min late, live GPS 20 s ago",
     );
+    expect(vehicleAriaLabel({ route: "A1", headsign: "TUS", canceled: false, hasGps: true, gpsAgeS: 59.7, delayMin: 0 })).toBe(
+      "A1 to TUS, on time, live GPS 1 min ago",
+    );
     layer.destroy();
   });
 
@@ -310,17 +397,10 @@ describe("vehicle layer", () => {
 // ---- #116 legend ---------------------------------------------------------------------------------------
 
 describe("#116 uncertainty legend", () => {
-  it("renders every mark and closes", () => {
-    const onClose = vi.fn();
-    const { container, rerender } = render(<MapLegend open onClose={onClose} />);
-    const dialog = screen.getByRole("dialog", { name: "Map legend" });
-    expect(within(dialog).getByText("Solid pill = live GPS")).toBeInTheDocument();
-    expect(within(dialog).getByText("Corridor = 50% / 90% along the route")).toBeInTheDocument();
-    expect(container.innerHTML).toMatchSnapshot();
-    fireEvent.click(screen.getByText("Close"));
-    expect(onClose).toHaveBeenCalled();
-    rerender(<MapLegend open={false} onClose={onClose} />);
-    expect(screen.queryByRole("dialog")).toBeNull();
+  it("explains every mark in plain words", () => {
+    render(<MapLegend />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(LEGEND_ITEMS.length);
+    expect(screen.getByText("Outlined label: estimated from the timetable")).toBeInTheDocument();
   });
 });
 
@@ -363,22 +443,31 @@ describe("#122 stop arrival board", () => {
             : d,
       ),
     );
-    const onRide = vi.fn();
+    const onBus = vi.fn();
     const onPlanFrom = vi.fn();
-    render(<StopBoard pack={miniPack} group={athlone} now={now} fetchLive={fetchLive} onRide={onRide} onPlanFrom={onPlanFrom} />);
+    render(<StopBoard pack={miniPack} group={athlone} now={now} fetchLive={fetchLive} onBus={onBus} onMap={(d) => d.route === "A1"} onPlanFrom={onPlanFrom} />);
     await waitFor(() => expect(screen.getByText(/\+3 min/)).toBeInTheDocument());
     expect(screen.getByText(/1 stop away/)).toBeInTheDocument();
     const skippedRow = document.querySelector('[data-trip="466_460"]')!;
     expect(skippedRow.className).toContain("skipped");
-    expect(within(skippedRow as HTMLElement).queryByText("Ride")).toBeNull();
+    expect(within(skippedRow as HTMLElement).queryByRole("button")).toBeNull();
+    // Only a bus that is on the map can be opened.
+    expect(screen.queryByRole("button", { name: /^A2 to/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "466" }));
     expect(document.querySelectorAll(".board-row")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "All" }));
-    fireEvent.click(screen.getAllByRole("button", { name: /^Ride A1/ })[0]);
-    expect(onRide.mock.calls[0][0].route).toBe("A1");
+    fireEvent.click(screen.getAllByRole("button", { name: /^A1 to/ })[0]);
+    expect(onBus.mock.calls[0][0].route).toBe("A1");
     fireEvent.click(screen.getByText("Plan from here"));
     expect(onPlanFrom).toHaveBeenCalledWith(athlone);
   });
+  it("shows the next departure when nothing leaves within the hour", () => {
+    render(<StopBoard pack={miniPack} group={athlone} now={at(1, 0)} fetchLive={null} />);
+    expect(screen.getByText("No departures in the next hour.")).toBeInTheDocument();
+    expect(document.querySelectorAll(".board-row")).toHaveLength(1);
+    expect(screen.getByText("From the timetable")).toBeInTheDocument();
+  });
+
 });
 
 // ---- #123 station board ------------------------------------------------------------------------------
@@ -513,7 +602,7 @@ describe("#132 route explorer", () => {
     expect(screen.getByRole("button", { name: "A2" })).toHaveAttribute("aria-pressed", "true");
     const dirs = within(screen.getByRole("toolbar", { name: "Direction" })).getAllByRole("button");
     expect(dirs).toHaveLength(2);
-    fireEvent.click(dirs.find((b) => b.textContent === "to TUS Athlone")!);
+    fireEvent.click(dirs.find((b) => b.textContent === "To TUS Athlone")!);
     expect(screen.getByLabelText("A2 estimated")).toHaveClass("ghost");
     fireEvent.click(screen.getByRole("button", { name: "Church St" }));
     expect(onStop.mock.calls[0][0].name).toBe("Church St");
@@ -603,18 +692,19 @@ describe("#231 motion tokens", () => {
   });
 
   it("defines the duration tokens and the linear() fallback", () => {
-    expect(token("--dur-1")).toBe("120ms");
-    expect(token("--dur-2")).toBe("200ms");
-    expect(token("--dur-3")).toBe("320ms");
-    expect(token("--ease-out")).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
+    expect(token("--dur-1")).toBe("80ms");
+    expect(token("--dur-2")).toBe("140ms");
+    expect(token("--dur-3")).toBe("220ms");
+    expect(token("--ease-out")).toBe("cubic-bezier(0.2, 0, 0, 1)");
     expect(css).toMatch(/@supports not \(transition-timing-function: linear\(0, 1\)\)\s*\{\s*:root\s*\{\s*--ease-spring:\s*var\(--ease-out\);/);
   });
 
-  it("inverts only OSM fallback tiles, never CARTO", () => {
-    const invertRules = css.split("}").filter((r) => r.includes("filter: invert(1)"));
+  it("repaints only the base tiles", () => {
+    const invertRules = css.split("}").filter((r) => r.includes("filter: var(--map-grade)"));
     expect(invertRules.length).toBeGreaterThan(0);
     for (const r of invertRules) expect(r).toContain(".tiles-invert");
-    expect(css).toContain("@keyframes halo");
+    // Nothing moves at rest: only the refresh icon loops, while it loads.
+    expect(css.split("\n").filter((l) => l.includes("infinite")).every((l) => l.includes(".refresh.spin"))).toBe(true);
   });
 });
 
@@ -625,8 +715,10 @@ describe("#117/#127 honest map text", () => {
   it("#117 radius line says how sure we are", async () => {
     const { honestRadiusLine } = await import("../src/views/MapView");
     const est = (r: number, kmh: number | null) => ({ uncertaintyRadiusM: r, speedKmh: kmh }) as LiveBusOnMap["estimate"];
-    expect(honestRadiusLine({ hasGps: true, gpsAgeS: 40, estimate: est(350, 18) })).toBe("±350 m · GPS 40 s old · 18 km/h");
-    expect(honestRadiusLine({ hasGps: false, gpsAgeS: null, estimate: est(1100, null) })).toBe("±1.1 km · no GPS");
+    expect(honestRadiusLine({ hasGps: true, gpsAgeS: 40, estimate: est(350, 18) })).toBe("Seen 40 s ago, 18 km/h");
+    expect(honestRadiusLine({ hasGps: false, gpsAgeS: null, estimate: est(1100, null) })).toBe("No live position");
+    expect(honestRadiusLine({ hasGps: true, gpsAgeS: 59.6, estimate: est(350, null) })).toBe("Seen 1 min ago");
+    expect(honestRadiusLine({ hasGps: true, gpsAgeS: 3900, estimate: est(350, null) })).toBe("Seen 65 min ago");
   });
 
   it("#127 live zones solid with a badge when heavy; typical dashed neutral without one", async () => {

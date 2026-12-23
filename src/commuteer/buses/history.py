@@ -23,9 +23,11 @@ import gzip
 import io
 import math
 import struct
+import sys
 import zipfile
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -58,10 +60,11 @@ def ireland_time(unix: float) -> datetime:
 
 
 MATCH_RADIUS_M = 300
+MISSING_TRIPS_OK = 0.05  # a few trips are never in any timetable (extras, bad IDs)
 EARTH_M = 6_371_000
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)  # millions are held at once
 class Fix:
     trip_id: str
     start_date: str
@@ -90,16 +93,21 @@ def decode_vehicles(feed: bytes) -> list[Fix]:
         lat, lon, t = _float(pos, 1), _float(pos, 2), _int(vp, 5)
         trip_id = _str(trip, 1)
         if trip_id and lat is not None and lon is not None and t:
-            fixes.append(Fix(trip_id, _str(trip, 3), _str(trip, 5), lat, lon, t))
+            # The same few thousand strings repeat in every snapshot: keep one copy of each.
+            trip_id, start, route = map(sys.intern, (trip_id, _str(trip, 3), _str(trip, 5)))
+            fixes.append(Fix(trip_id, start, route, lat, lon, t))
     return fixes
 
 
-def load_fixes(blobs: Iterable[bytes]) -> dict[tuple[str, str], list[Fix]]:
-    """All fixes per (trip_id, start_date), time-ordered, duplicates (same GPS time) removed."""
+def load_fixes(
+    blobs: Iterable[bytes], start_date: str | None = None
+) -> dict[tuple[str, str], list[Fix]]:
+    """Fixes per (trip_id, start_date), time-ordered, duplicates (same GPS time) removed."""
     by_trip: dict[tuple[str, str], dict[int, Fix]] = defaultdict(dict)
     for blob in blobs:
         for fix in decode_vehicles(gzip.decompress(blob)):
-            by_trip[(fix.trip_id, fix.start_date)][fix.t] = fix
+            if start_date is None or fix.start_date == start_date:
+                by_trip[(fix.trip_id, fix.start_date)][fix.t] = fix
     return {k: [v[t] for t in sorted(v)] for k, v in by_trip.items()}
 
 
@@ -156,6 +164,32 @@ def load_timetable(gtfs_zip: Path, trip_ids: set[str]) -> dict[str, TripInfo]:
     return out
 
 
+def load_timetables(zips: Iterable[Path], trip_ids: set[str]) -> dict[str, TripInfo]:
+    """Look each trip up in the first timetable that has it, opening later ones only if needed.
+
+    TFI sometimes renumbers every trip. On such a day the feed's trips are split between
+    the snapshots taken before and after the change."""
+    found: dict[str, TripInfo] = {}
+    for path in zips:
+        missing = trip_ids - found.keys()
+        if len(missing) <= MISSING_TRIPS_OK * len(trip_ids):
+            break
+        found |= load_timetable(path, missing)
+    return found
+
+
+def timetable_keys(sink: Sink, day: date) -> list[str]:
+    """Timetable snapshots to try for a service day: the one in force, the next, the previous."""
+    dated = sorted(
+        (d, k)
+        for k in sink.list_keys("bronze/gtfs_static/")
+        if k.endswith(".zip") and (d := _key_date(k)) is not None
+    )
+    upto = [k for d, k in dated if d <= day]
+    after = [k for d, k in dated if d > day]
+    return upto[-1:] + after[:1] + upto[-2:-1]
+
+
 def _xy(lat: float, lon: float, lat0: float) -> tuple[float, float]:
     """Local flat-earth metres (fine over a few km)."""
     return (
@@ -164,7 +198,9 @@ def _xy(lat: float, lon: float, lat0: float) -> tuple[float, float]:
     )
 
 
-def passage_times(fixes: list[Fix], stops: list[StopTime]) -> list[float | None]:
+def passage_times(
+    fixes: list[Fix], stops: list[StopTime], radius_m: float = MATCH_RADIUS_M
+) -> list[float | None]:
     """When the bus passed each stop (unix seconds), or None if it never came close."""
     if len(fixes) < 2:
         return [None] * len(stops)
@@ -187,9 +223,9 @@ def passage_times(fixes: list[Fix], stops: list[StopTime]) -> list[float | None]
             d = math.hypot(x1 + u * dx - sx, y1 + u * dy - sy)
             if best is None or d < best[0]:
                 best = (d, t1 + u * (t2 - t1), i)
-            elif best[0] < MATCH_RADIUS_M and d > best[0] + 2 * MATCH_RADIUS_M:
+            elif best[0] < radius_m and d > best[0] + 2 * radius_m:
                 break  # passed the stop and moved well away: stop searching
-        if best is not None and best[0] <= MATCH_RADIUS_M:
+        if best is not None and best[0] <= radius_m:
             out.append(best[1])
             seg_from = best[2]
         else:
@@ -287,15 +323,29 @@ def stop_events(
 
 def snapshot_keys(sink: Sink, source: str, day: date) -> list[str]:
     """Snapshots for a service day: its UTC date plus the early hours of the next."""
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC) + LATE_BUSES
     keys: list[str] = []
     for d in (day, day + timedelta(days=1)):
         keys += sink.list_keys(bronze_prefix(source, d))
-    return [k for k in keys if k.endswith(".gz")]
+    return [k for k in keys if k.endswith(".gz") and timestamp_from_key(k) < end]
 
 
-LEAD_TARGETS_MIN = (5, 10, 20, 30, 45, 60)
-LEAD_TOLERANCE_MIN = 1.5
-PREDICTION_SNAPSHOT_STEP = 2  # use every Nth TripUpdates snapshot (they're 1 min apart)
+def read_all(sink: Sink, keys: list[str], at_once: int = 32) -> Iterator[bytes]:
+    """Objects in order, fetched a batch at a time in parallel (one by one takes minutes on S3)."""
+    with ThreadPoolExecutor(max_workers=at_once) as pool:
+        for i in range(0, len(keys), at_once):
+            yield from pool.map(sink.get, keys[i : i + at_once])
+
+
+LATE_BUSES = timedelta(hours=6)  # when the last buses of a service day have finished
+LEAD_TARGETS_MIN = (5, 10, 20, 30, 45, 60)  # report buckets
+MAX_LEAD_MIN = 65  # furthest ahead (by TFI's own estimate) that a row looks
+# Take the live predictions every 13 minutes. Moments must be picked by the clock, never by
+# when the bus really arrived (see `prediction_examples`); 13 shares no factor with 60, so
+# the samples don't line up with timetables that repeat every 10, 15 or 30 minutes.
+SAMPLE_EVERY_S = 13 * 60
+# A passage is interpolated between two GPS fixes, so it's only known once the later one is in.
+GPS_KNOWN_AFTER_S = 60
 
 
 @dataclass(frozen=True)
@@ -326,12 +376,16 @@ def prediction_examples(
     snapshots: Iterable[tuple[datetime, bytes]],
     events: list[dict[str, object]],
     leads_min: tuple[float, ...] = LEAD_TARGETS_MIN,
-) -> list[dict[str, object]]:
+) -> Iterator[dict[str, object]]:
     """Live predictions paired with what actually happened: training rows for the bus model.
 
-    For each stop a bus later reached, take TFI's prediction from the snapshot
-    closest to each lead time (5, 10, ... 60 minutes before the bus got there),
-    alongside what was known at that moment from GPS. Rows include:
+    One row per snapshot, bus on the road and stop still ahead of it that TFI expects within
+    MAX_LEAD_MIN. Which rows exist must depend only on what was known at that moment. (An
+    earlier version kept the snapshots closest to 5, 10, 20... minutes before the *actual*
+    arrival. The timetabled lead then gave the answer away: a model only had to round TFI's
+    arrival to that grid, and scored about twice as well as it could in real use.)
+
+    Rows include:
       - "tfi": TFI's predicted delay at the stop (GTFS-RT propagation rule);
       - "gps_delay": the bus's last delay measured from GPS, and its trend;
       - "actual": the delay the bus really had there.
@@ -339,25 +393,26 @@ def prediction_examples(
     from commuteer.buses.gtfsrt import decode_trip_updates
 
     observed = observed_by_trip(events)
-    best: dict[tuple[str, int, float], tuple[float, dict[str, object]]] = {}
+    # When each trip was first and last seen. Before the first, GPS hasn't seen the bus;
+    # from the last on, every stop is behind it. Either way the trip can't give a row,
+    # and at any moment most of a day's ~10k trips are one or the other.
+    span = {t: (min(o.time for o in obs), max(o.time for o in obs)) for t, obs in observed.items()}
     for taken_at, blob in snapshots:
         now = taken_at.timestamp()
+        local = ireland_time(now)
         _, trips = decode_trip_updates(gzip.decompress(blob))
         for trip_id, obs in observed.items():
+            first_seen, last_seen = span[trip_id]
+            if now < first_seen or now >= last_seen:
+                continue
             tu = trips.get(trip_id)
-            passed = [o for o in obs if o.time <= now]
+            passed = [o for o in obs if o.time <= now - GPS_KNOWN_AFTER_S]
             if tu is None or not passed:
                 continue  # only buses already on the road: GPS has seen them
             last = passed[-1]
             trend = last.delay_min - passed[-2].delay_min if len(passed) > 1 else 0.0
             for target in obs:
-                lead = (target.time - now) / 60
-                if lead <= 0:
-                    continue
-                goal = min(leads_min, key=lambda g: abs(g - lead))
-                gap = abs(goal - lead)
-                key = (trip_id, target.seq, goal)
-                if gap > LEAD_TOLERANCE_MIN or (key in best and best[key][0] <= gap):
+                if target.time <= now:
                     continue
                 tfi = None
                 for u in tu.stops:  # latest update at or before this stop
@@ -368,32 +423,32 @@ def prediction_examples(
                         tfi = v / 60
                 if tfi is None:
                     continue
-                local = ireland_time(now)
-                best[key] = (
-                    gap,
-                    {
-                        "service_date": local.date().isoformat(),
-                        "trip": trip_id,
-                        "route": tu.route_id,
-                        "from_stop": last.stop_id,
-                        "to_stop": target.stop_id,
-                        # Reporting only: these use the actual arrival, unknown when predicting.
-                        "lead_target_min": goal,
-                        "lead_min": lead,
-                        # Known at prediction time:
-                        "sched_lead_min": (target.time - target.delay_min * 60 - now) / 60,
-                        "since_last_stop_min": (now - last.time) / 60,
-                        "stops_ahead": target.seq - last.seq,
-                        "remaining_sched_min": (target.sched_s - last.sched_s) / 60,
-                        "hour": local.hour + local.minute / 60,
-                        "weekday": local.weekday(),
-                        "tfi": tfi,
-                        "gps_delay": last.delay_min,
-                        "gps_trend": trend,
-                        "actual": target.delay_min,
-                    },
-                )
-    return [row for _, row in best.values()]
+                sched_lead = (target.time - target.delay_min * 60 - now) / 60
+                expected_lead = sched_lead + tfi
+                if expected_lead > MAX_LEAD_MIN:
+                    continue
+                yield {
+                    "service_date": local.date().isoformat(),
+                    "trip": trip_id,
+                    "route": tu.route_id,
+                    "from_stop": last.stop_id,
+                    "to_stop": target.stop_id,
+                    # Report bucket: how far ahead TFI said the bus was.
+                    "lead_target_min": min(leads_min, key=lambda g: abs(g - expected_lead)),
+                    # Reporting only: uses the actual arrival, unknown when predicting.
+                    "lead_min": (target.time - now) / 60,
+                    # Known at prediction time:
+                    "sched_lead_min": sched_lead,
+                    "since_last_stop_min": (now - last.time) / 60,
+                    "stops_ahead": target.seq - last.seq,
+                    "remaining_sched_min": (target.sched_s - last.sched_s) / 60,
+                    "hour": local.hour + local.minute / 60,
+                    "weekday": local.weekday(),
+                    "tfi": tfi,
+                    "gps_delay": last.delay_min,
+                    "gps_trend": trend,
+                    "actual": target.delay_min,
+                }
 
 
 EVENT_COLUMNS = [
@@ -408,6 +463,29 @@ def to_csv_gz(rows: list[dict[str, object]], columns: list[str]) -> bytes:
     writer.writeheader()
     writer.writerows(rows)
     return gzip.compress(buf.getvalue().encode(), mtime=0)
+
+
+class CsvGz:
+    """A gzipped CSV written a row at a time: a day of examples is too big to hold as rows."""
+
+    def __init__(self) -> None:
+        self._raw = io.BytesIO()
+        self._text = io.TextIOWrapper(
+            gzip.GzipFile(fileobj=self._raw, mode="wb", mtime=0), "utf-8", newline=""
+        )
+        self._writer: csv.DictWriter[str] | None = None
+        self.rows = 0
+
+    def add(self, row: dict[str, object]) -> None:
+        if self._writer is None:
+            self._writer = csv.DictWriter(self._text, fieldnames=list(row))
+            self._writer.writeheader()
+        self._writer.writerow(row)
+        self.rows += 1
+
+    def finish(self) -> bytes:
+        self._text.close()
+        return self._raw.getvalue()
 
 
 def silver_key(kind: str, day: date) -> str:
@@ -454,25 +532,51 @@ def iter_silver(sink: Sink, keys: Iterable[str]) -> Iterator[list[dict[str, str]
         yield read_csv_gz(sink.get(key))
 
 
-def build_day(sink: Sink, day: date, gtfs_zip: Path) -> dict[str, int]:
+def keys_while_buses_run(keys: list[str], events: list[dict[str, object]]) -> list[str]:
+    """Snapshot keys from the day's first observed stop passage up to (not including) its last.
+
+    Earlier snapshots can't give a training row (GPS hasn't seen any bus yet), nor can
+    later ones (every stop is behind every bus). A day's listing spans two UTC dates, so
+    this skips most of the decoding, the job's slowest step, and the S3 reads with it.
+    """
+    seen = [o.time for obs in observed_by_trip(events).values() for o in obs]
+    if not seen:
+        return []
+    first, last = min(seen), max(seen)
+    return [k for k in keys if first <= timestamp_from_key(k).timestamp() < last]
+
+
+def every(keys: list[str], step_s: int = SAMPLE_EVERY_S) -> list[str]:
+    """The first snapshot in each `step_s` slot of the clock (keys are time-ordered)."""
+    out: dict[int, str] = {}
+    for k in keys:
+        out.setdefault(int(timestamp_from_key(k).timestamp()) // step_s, k)
+    return list(out.values())
+
+
+def build_day(sink: Sink, day: date, gtfs_zips: Iterable[Path]) -> dict[str, int]:
     """One service day of bus history: actual stop times + scored live predictions."""
-    vehicle_keys = snapshot_keys(sink, "nta_vehicles", day)
-    fixes = {
-        k: v
-        for k, v in load_fixes(sink.get(key) for key in vehicle_keys).items()
-        if k[1] == day.strftime("%Y%m%d")
+    from commuteer.buses.bands import DayCounts, counts_blob, counts_key
+
+    vehicles = read_all(sink, snapshot_keys(sink, "nta_vehicles", day))
+    fixes = load_fixes(vehicles, day.strftime("%Y%m%d"))
+    timetable = load_timetables(gtfs_zips, {trip for trip, _ in fixes})
+    stats = {
+        "trips": len(fixes),
+        "trips_in_timetable": sum(1 for trip, _ in fixes if trip in timetable),
     }
-    timetable = load_timetable(gtfs_zip, {trip for trip, _ in fixes})
     events = stop_events(fixes, timetable)
-    # Every 2nd prediction snapshot (2 min apart) is enough to land within
-    # LEAD_TOLERANCE_MIN of each lead target, and halves the decoding time.
-    snapshots = (
-        (timestamp_from_key(key), sink.get(key))
-        for key in snapshot_keys(sink, "nta_trip_updates", day)[::PREDICTION_SNAPSHOT_STEP]
-    )
-    examples = prediction_examples(snapshots, events)
+    del fixes, timetable  # hundreds of MB, not needed again
     sink.put(silver_key("bus_stop_events", day), to_csv_gz(events, EVENT_COLUMNS))
-    if examples:
-        sink.put(silver_key("bus_examples", day), to_csv_gz(examples, list(examples[0])))
-    known = sum(1 for e in events if e["arr_delay_min"] is not None)
-    return {"trips": len(fixes), "stop_times": known, "examples": len(examples)}
+    stats["stop_times"] = sum(1 for e in events if e["arr_delay_min"] is not None)
+
+    keys = every(keys_while_buses_run(snapshot_keys(sink, "nta_trip_updates", day), events))
+    taken = (timestamp_from_key(key) for key in keys)
+    table, counts = CsvGz(), DayCounts()
+    for row in prediction_examples(zip(taken, read_all(sink, keys), strict=True), events):
+        table.add(row)
+        counts.add(row)
+    if table.rows:
+        sink.put(silver_key("bus_examples", day), table.finish())
+        sink.put(counts_key(day), counts_blob(counts))
+    return stats | {"examples": table.rows}

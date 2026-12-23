@@ -6,6 +6,7 @@
 import { type BusDeparture, type BusPack, busDepartures, groupStops, type StopGroup, withLiveDelays } from "./buses";
 import { type BusBands, chanceCatch, type DelayDist, delayDist, quantilesToDist, range80 } from "./busOdds";
 import { getFlag } from "./flags";
+import { type RailPack, scheduledTrainTrips } from "./railTimetable";
 import { api, type BoardTrain, MIDLANDS_STATIONS, type Movements, type StationWithCoords } from "./irishRail";
 import type { LiveBusOnMap } from "./liveRadar";
 import type { DelayModel, Quantiles } from "./model";
@@ -34,7 +35,7 @@ import {
   weatherImpact,
 } from "./realWorld";
 import { packIndex } from "./packIndex";
-import { compactDate, serviceDateOf, serviceSeconds } from "./serviceClock";
+import { addDays, compactDate, dublinLocal, midnightOf, serviceDateOf, serviceSeconds } from "./serviceClock";
 import type { Shuttle } from "./shuttles";
 import { shuttleStopCoords, shuttleTrips } from "./shuttles";
 import { movementsReach, passengerStops } from "./trainPredict";
@@ -166,6 +167,8 @@ const STREET_FACTOR = 1.3;
 const MAX_WALK_STOP_M = 1350;
 const FUTURE_PLAN_LEAD_S = 90 * 60; // #204: > 90 min ahead -> "Planned · no live yet"
 const TRANSFER_RADIUS_M = 360;
+/** How far ahead (or back, for arrive-by) timetabled trains are added to a plan. */
+const SCHEDULED_TRAINS_H = 5;
 /** A station this close to the origin can be walked to (#053). */
 const RAIL_ORIGIN_RADIUS_M = 3500;
 /** A station this close to the destination can be walked from. */
@@ -684,7 +687,7 @@ export function findFirstBusTomorrow(
 ): NextDayBusInfo | null {
   const straightM = haversineM(from.lat, from.lon, to.lat, to.lon);
   const walkMin = Math.max(1, Math.round(walkSeconds(straightM, walkSpeedMps) / 60));
-  const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 1, 0);
+  const tomorrowStart = new Date(midnightOf(addDays(serviceDateOf(now), 1)) + 60_000); // 00:01
   const tomorrowRes = raptorPlan(pack, {
     from,
     to,
@@ -783,7 +786,7 @@ function stationsByDistance(stations: StationWithCoords[], lat: number, lon: num
 /** Convert user shuttles into RAPTOR VirtualTrips (#201): stop coords from #055, else name-matched to stop groups. */
 export function buildShuttleVirtualTrips(shuttles: Shuttle[], pack: BusPack, now: Date): VirtualTrip[] {
   if (!shuttles.length) return [];
-  const day = (now.getDay() + 6) % 7; // 0 = Monday ... 6 = Sunday
+  const day = (dublinLocal(now).getDay() + 6) % 7; // 0 = Monday ... 6 = Sunday
   const groups = packIndex(pack).groups;
   const groupByName = new Map(groups.map((g) => [g.name.toLowerCase(), g]));
   const out: VirtualTrip[] = [];
@@ -1012,6 +1015,8 @@ export async function planMultiModalJourney(opts: {
   maxResults?: number;
   /** Rail delay model (#041/#042): when loaded, rail legs get predicted arrival ranges. */
   model?: DelayModel | null;
+  /** The full train timetable: later trains, changes of train, and every train when offline. */
+  rail?: RailPack | null;
   /** Filled with the key of every bus leg built (tests: each built once per run, #056). */
   stats?: { busLegsBuilt: string[] };
   /** User walking speed m/s (#206); defaults to saved setting. */
@@ -1036,15 +1041,19 @@ export async function planMultiModalJourney(opts: {
     factor = "balanced",
     maxResults = 6,
     model = null,
+    rail = null,
     when,
   } = opts;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const nowS = (nowMs - today.getTime()) / 1000;
+  // Times count from midnight of the day the trip is on, which may not be today. What is on the
+  // road now says nothing about another day, when the same trips run again.
+  const planDay = serviceDateOf(when && when.mode !== "now" ? when.atMs : nowMs);
+  const today = planDay === serviceDateOf(nowMs);
+  const nowS = serviceSeconds(now, planDay);
   const walkSpeedMps = opts.walkSpeedMps ?? getWalkSpeedMps();
   const maxWalkM = opts.maxWalkM ?? getMaxWalkM();
-  const liveRadarMap = new Map(liveBuses.map((b) => [b.tripId, b]));
+  const liveRadarMap = new Map(today ? liveBuses.map((b) => [b.tripId, b]) : []);
   const finalize = (legs: PlanLeg[]) => finalizeJourney(legs, factor, bands, weather, nowS, walkSpeedMps);
 
   // ---- RAPTOR path behind flag `raptor` (#195/#197/#198-#201) ------------------------------
@@ -1053,8 +1062,13 @@ export async function planMultiModalJourney(opts: {
     const planAtMs = queryWhen.mode === "now" ? nowMs : queryWhen.atMs;
     const planDate = new Date(planAtMs);
     const shuttleVirtual = buildShuttleVirtualTrips(shuttles, pack, planDate);
-    const railVirtual = await buildRailVirtualTrips({ from, to, pack, stations, nowS, model });
-    const virtualTrips = [...shuttleVirtual, ...railVirtual.trips];
+    const railVirtual = today ? await buildRailVirtualTrips({ from, to, pack, stations, nowS, model }) : { trips: [], meta: new Map<string, PlanLeg>() };
+    const windowMs = SCHEDULED_TRAINS_H * 3_600_000;
+    const [trainsFrom, trainsTo] = queryWhen.mode === "arrive" ? [planAtMs - windowMs, planAtMs] : [planAtMs, planAtMs + windowMs];
+    const scheduledTrains = rail
+      ? scheduledTrainTrips(rail, trainsFrom, trainsTo, new Set(railVirtual.trips.map((t) => t.label)))
+      : [];
+    const virtualTrips = [...shuttleVirtual, ...railVirtual.trips, ...scheduledTrains];
 
     // Use a per-pack client backed by raptorPlan / raptorArriveBy (#195).
     const client = opts.pack === undefined
@@ -1103,7 +1117,7 @@ export async function planMultiModalJourney(opts: {
       }
 
       let liveUpdatedMap = new Map<string, BusDeparture>(busDepMap);
-      if (busDepMap.size > 0) {
+      if (today && busDepMap.size > 0) {
         try {
           const updated = await withLiveDelays([...busDepMap.values()].slice(0, 100), 5000, { pack });
           liveUpdatedMap = new Map(updated.map((u) => [depKey(u.tripId, u.fromSeq, u.toSeq), u]));
@@ -1213,7 +1227,7 @@ export async function planMultiModalJourney(opts: {
     }
     const top = [...bestByPattern.values()].sort((a, b) => a.score - b.score).slice(0, maxResults);
     const tagged = tagParetoWinners(top);
-    return applyLastBusAwareness(tagged, pack, from, to, now, walkSpeedMps, maxWalkM);
+    return !today ? tagged : applyLastBusAwareness(tagged, pack, from, to, now, walkSpeedMps, maxWalkM);
   }
 
   // ---- Legacy hub path (when flag `raptor` is off) -----------------------------------------

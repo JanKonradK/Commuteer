@@ -1,7 +1,7 @@
 // Lookup tables over a bus pack, built once per pack object. A new pack (e.g. after
 // an update) is a new key, so nothing stale survives a swap.
 
-import { type BusPack, groupStops, type StopGroup } from "./buses";
+import { type BusPack, canBoard, groupStops, type StopGroup } from "./buses";
 import { LruCache } from "./lru";
 import type { ScheduledTripStop } from "./realWorld";
 import { addDays, compactDate, packDay, serviceDateOf, serviceSeconds } from "./serviceClock";
@@ -154,6 +154,7 @@ export function departuresByGroup(pack: BusPack, nowMs: number, windowMin = 60):
     const first = new Map<number, number>();
     for (const s of g.stops) {
       for (const [ti, ci] of idx.callsByStop.get(s) ?? []) {
+        if (!canBoard(pack.trips[ti][4][ci])) continue;
         const prev = first.get(ti);
         if (prev === undefined || ci < prev) first.set(ti, ci);
       }

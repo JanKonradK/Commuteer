@@ -1,7 +1,7 @@
 // M2 client: data bundle (#087/#089), period bands (#083), segment placement (#090), vehicle
 // feed time (#091), one request per poll (#093), bbox (#094), pack expiry grace (#096),
 // conditional requests (#100) and pack format /2 types (#106).
-import { BUS_LIVE_URL, busDepartures, type BusPack, groupStops, loadPack, packDaysLeft, packExpiryStatus, routeColor, servicePackDay } from "../src/lib/buses";
+import { BUS_LIVE_URL, busDepartures, type BusPack, groupStops, loadPack, packDaysLeft, packExpiryStatus, servicePackDay } from "../src/lib/buses";
 import { bandPeriod, type BandBucket, type BusBands, delayDist, quantile } from "../src/lib/busOdds";
 import {
   checkDataBundleUpdate,
@@ -102,6 +102,7 @@ describe("#087/#089 versioned data bundle", () => {
   });
 
   it("does nothing while flag dataBundle is off", async () => {
+    setFlag("dataBundle", false);
     const { f, calls } = bundleFetch();
     expect(await checkDataBundleUpdate({ fetchImpl: f })).toMatchObject({ checked: false, reason: "flag-off" });
     expect(calls).toHaveLength(0);
@@ -356,7 +357,5 @@ describe("#106/#109 pack /2 fields", () => {
     const from = groups.find((g) => g.name === "Monksland")!;
     const to = groups.find((g) => g.name === "TUS Athlone")!;
     expect(busDepartures(v2, from, to, at(7, 0), 120).length).toBe(busDepartures(miniPack, from, to, at(7, 0), 120).length);
-    expect(routeColor(v2, "A1")).toBe("#38D6F5");
-    expect(routeColor(v2, "A2")).toBe("#8FA2FF");
   });
 });

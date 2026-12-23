@@ -37,6 +37,11 @@ export function pillTransform(x: number, width: number): string {
   return `translateX(${x.toFixed(2)}px) scaleX(${(width / PILL_BASE_PX).toFixed(4)})`;
 }
 
+/** Corners that still look round after `scaleX` has stretched the pill. */
+export function pillRadius(width: number, radius: number): string {
+  return `${((radius * PILL_BASE_PX) / Math.max(1, width)).toFixed(2)}px / ${radius}px`;
+}
+
 export function SegmentedControl<T extends string>({ options, value, onChange, label, className }: SegmentedControlProps<T>) {
   const reduced = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
@@ -52,7 +57,9 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
 
   const paint = useCallback(() => {
     const el = pill.current;
-    if (el) el.style.transform = pillTransform(geom.current.x, geom.current.w);
+    if (!el) return;
+    el.style.transform = pillTransform(geom.current.x, geom.current.w);
+    el.style.borderRadius = pillRadius(geom.current.w, 24);
   }, []);
 
   const measure = useCallback(
@@ -129,7 +136,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
-      style={{ position: "relative", display: "inline-flex", isolation: "isolate" }}
+      style={{ position: "relative", isolation: "isolate" }}
     >
       <span
         ref={pill}
@@ -137,8 +144,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
         aria-hidden="true"
         style={{
           position: "absolute",
-          top: 0,
-          bottom: 0,
+          top: 4,
+          bottom: 4,
           left: 0,
           width: PILL_BASE_PX,
           transformOrigin: "0 50%",

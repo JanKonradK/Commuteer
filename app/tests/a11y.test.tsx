@@ -79,7 +79,7 @@ describe("#336 automated a11y checks (axe-core)", () => {
           onAlertRuleChange={() => {}}
           onEndRide={() => {}}
         />
-        <MapLegend open onClose={() => {}} />
+        <MapLegend />
       </div>,
     );
     await expectNoSeriousViolations(container);

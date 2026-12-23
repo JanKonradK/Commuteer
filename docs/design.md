@@ -1,91 +1,87 @@
-# Commuteer Design System
+# Commuteer design
 
-Covers master-plan items **#246** (palette v2), **#247** (route-vs-status colour rule), **#248–#252** (glass materials, pan-time swap, measured low-power mode), and **#253** (blur and animation budget, shared with [`docs/perf.md`](perf.md)). Brand geometry and icon rules live in [`docs/brand/commuteer-brand.md`](brand/commuteer-brand.md).
+The map, and the best routes home. Everything else stays quiet so those two read at a glance, outdoors, with one hand. Tokens live in [`app/src/styles.css`](../app/src/styles.css) (`:root` for light, `:root[data-theme="dark"]` for dark) and [`app/src/brand.json`](../app/src/brand.json). Icon and logo rules are in [`brand/commuteer-brand.md`](brand/commuteer-brand.md).
 
-## 1. Colour Roles & OKLCH Rules (#246, #247)
+## Colour
 
-Single source of truth: [`app/src/brand.json`](../app/src/brand.json), mirrored in `app/src/styles.css` `:root` and enforced by `app/tests/palette.test.ts` and `app/tests/brandTokens.test.ts`.
+Surfaces are neutral: white panels on a pale page by day, navy by night. The theme follows the phone; Settings → Appearance can hold one ([`lib/theme.ts`](../app/src/lib/theme.ts)). Colour is kept for three things:
 
-### Role separation
+| Colour | Token | Meaning |
+|---|---|---|
+| Blue `#2563EB` | `--accent`, `--tint`, `--chosen` | What you can do, and what you have picked: the main button, the picked card, the chosen tab |
+| A colour per bus route | `BUS_COLORS` in `brand.ts`, `--route-a1`, `--route-a2` | What you ride: the number, the label on the map, the line and the steps |
+| Amber, red | `--warn`, `--bad` | Trouble only, always with words |
 
-- **Route identity** (`--route-a1`, `--route-a2`, `--route-rail`, plus vetted official pack colours): fills route lines, route badges (`RouteBadge`), and vehicle markers.
-- **Status** (`--good`, `--warn`, `--bad`): appears **only** as text chips, rings, or icons paired with text/pattern — **never** as a vehicle marker fill or route badge fill (#247, #338).
-- **"You" / Accent** (`--orchid`): reserved for the rider puck, active selection, focus rings (`:focus-visible`), and primary CTAs — never used for route lines.
-- **Surfaces & decorative**: `--obsidian` (`#0B0B10`) is the base canvas, `--charcoal` (`#121219`) is raised flat content, `--tile-top` (`#15121F`) is the icon tile gradient top, and `--ultraviolet` (`#7B5CFF`) is decorative glow only (never text).
+- The route colours are equally strong (OKLCH lightness about 0.5), so none shouts. A1 is teal, A2 purple, 466 green, the shuttle steel blue; buses that meet at Athlone station differ. None is red or amber. Trains are slate `#4A5872`. Surfaces and cards never take a route's colour, and neither do the dots of ordinary stops.
+- Green appears as a small dot or word for live data and "on time". Good news needs no more.
+- One blue button per view. **Follow 07:30 trip** is pale blue until 90 minutes before you leave: until then nothing is urgent.
+- The same badge colours work in both themes, with white text.
+- Lines on the dark map use a lighter version of their colour (`onMap` in `lib/theme.ts`), so the picked route is the strongest thing on it in both themes.
+- `palette.test.ts` checks both themes: text at least 4.5:1 on every surface it is used on, surfaces without a cast, and route colours far from the warning ones.
 
-### Palette table (OKLCH hue & WCAG contrast on dark surfaces)
+## The home screen
 
-| Token | Hex | Role | OKLCH Hue / Chroma | Contrast on `#0B0B10` | Contrast on `#121219` |
-|---|---|---|---|---|---|
-| `--obsidian` | `#0B0B10` | Base surface, splash, theme colour | achromatic | — | — |
-| `--charcoal` | `#121219` | Raised flat cards and reading surfaces | achromatic | — | — |
-| `--tile-top` | `#15121F` | Brand tile / adaptive icon gradient top | decorative | — | — |
-| `--ultraviolet` | `#7B5CFF` | Atmospheric glow (decorative only) | 284° / 0.23 | 4.50:1 | — |
-| `--orchid` | `#C77DFF` | Accent / "you" (puck, selection, focus, CTA) | 308.6° / 0.19 | **7.30:1** | ≥ 4.5:1 |
-| `--route-a1` | `#38D6F5` | A1 loop route | 214.5° / 0.14 | **11.32:1** | ≥ 4.5:1 |
-| `--route-a2` | `#8FA2FF` | A2 loop route (periwinkle) | 273.8° / 0.13 | **8.21:1** | ≥ 4.5:1 |
-| `--route-rail` | `#B8C4D6` | Rail (steel, achromatic + `rail-front` icon) | C = 0.029 (exempt) | **11.13:1** | ≥ 4.5:1 |
-| `--good` | `#46C795` | On time / free-flowing | 163.7° / 0.13 | ≥ 4.5:1 | ≥ 4.5:1 |
-| `--warn` | `#F0A83C` | Slightly late / moderate | 73.0° / 0.15 | ≥ 4.5:1 | ≥ 4.5:1 |
-| `--bad` | `#FF5A48` | Late / heavy / severe | 29.5° / 0.21 | ≥ 4.5:1 | ≥ 4.5:1 |
-| `--fg` | `#F4F4F6` | Primary text and wordmark | achromatic | ≥ 17:1 | ≥ 16:1 |
-| `--mono` | `#FFFFFF` | Monochrome icons / light badge text | achromatic | 19.6:1 | 18.6:1 |
+- Opens on the picked route, drawn along its real roads from the first stop to the door, with its two ends named and timed, and the place you change at. Changing the pick moves the map.
+- The panel lists the best routes. When they all go the same way, the way is said once, above them. Each says how long it takes (or how long until it leaves, within two hours), the time to change and how likely you are to make it. The picked one is pale blue with its departure time in blue; one button over the end of the panel follows it, and stays put whichever card is picked. Tap the card again for every stop, and for what comes next when the change is likely to be missed (under 80%): the panel rises to make room, scrolls just enough to show the last one, and goes back when you close it.
+- Swapping direction shows the way back at once: it is planned ahead, and the line on the map stays. The two names in the title trade places. If the way back is not ready, the old list stays, faded, until it is. A trip you follow goes on being followed while you look at the way back.
+- A trip that leaves tonight only to wait at the change until morning is left out when there is a morning one.
+- When the usual route cannot get you there today, the planner's other ways come first.
+- While the whole route is in view, only its own buses show. Zoom in and town lines, trains, other buses and stops return.
+- Folded, the panel says when: "07:30 from Athlone Stn".
+- The panel has four heights: folded, half (about 47% of the screen, ending under a whole card), as tall as an opened trip needs, and full. An opened trip leaves at least 118 px of map on all but short phones, and the route stays fitted to what is left on every frame, also under a dragging finger, until you move the map yourself. Then a third map button brings the route back. The shortcuts, then the map buttons, fade out with the room for them, and the route takes their place after that. The button over the panel's end slides down behind the tab bar when the first card would go under it. The panel slides, follows the finger from anywhere on it, keeps the speed of a flick, and can be caught on the way. A drag that reaches the top carries on as a scroll.
+- During a ride the panel leads with the next stop and asks where you are getting off. Then it leads with that stop and the minutes to it. What you can change to at the next stop is listed with the chance to make it.
+- Short phones: the shortcuts move into the search page, and "2 more" beside the destination opens the whole list. Sideways: tabs and panel stand on the left, the map keeps the rest.
 
-### Automated OKLCH & contrast invariants (`palette.test.ts`)
+## Map
 
-1. **Hue separation (route vs status):** every chromatic route colour (OKLCH chroma `C ≥ 0.05`) must be at least **40°** in hue from `--good` (163.7°), `--warn` (73.0°), and `--bad` (29.5°). Achromatic route colours (`C < 0.05`, e.g. `--route-rail` steel) are exempt and pair with an icon.
-   - *Rejected colours:* old emerald A2 `#3EE6A0` (160.5°, only 3.2° from `--good`), coral `#FF7F6E` (38.3°, only 8.8° from `--bad`), and rail amber `#F5B83D` (80.8°, only 7.8° from `--warn`).
-2. **Accent separation:** `--orchid` must differ from every chromatic route colour by `≥ 30°` in hue or `≥ 0.10` in OKLCH lightness `L` (otherwise a white + obsidian casing is required).
-3. **Text contrast:** every text/glyph token must achieve **≥ 4.5:1** WCAG contrast on both `--obsidian` and `--charcoal`. `--faint` is never used for text.
-4. **RouteBadge text (`RouteBadge.tsx`):** picks whichever of `--obsidian` (`#0B0B10`) or `--mono` (`#FFFFFF`) yields higher contrast against the badge fill, guaranteeing **≥ 4.5:1** for every brand and official route colour.
+- Filled label: live GPS. Outlined label: estimated from the timetable, also when picked or ridden. A number beside the route is minutes late (`+5`) or early (`−3`), shown from 2 minutes, in white like the rest of the label.
+- Labels that would touch become **one label with a coloured part per bus**, in route order. Each part can be tapped. Past four, the rest read "3 more", which zooms in.
+- The picked way is one line on real roads, each ride in its own colour, dotted where you walk. Lines have rounded bends, and lose bends smaller than 2 px from far away (`map/softLine.ts`).
+- One line at a time: during a ride or a planned trip, the town lines step aside, also behind a tapped bus on another road.
+- A label on top of your position or a stop's name steps aside, and fades out under the controls.
+- The bus you picked or ride is filled with its colour, like its line, and never shares a label. Its panel says when its position is an estimate. A bus you tap is shown together with its next stop, which is named and timed. It steps off the next stop and points back to its place. Its arrow follows the road ahead over about 24 px, so a jog too small to see does not turn it. The road behind it is faded. A stop's name goes on the side where it hides the least of the road, another name or your own dot. When two names have no room, the next stop's stays. Away from its road it shows no minutes late. A circle round it shows only when its position is over a minute old, or with **How sure each position is** on.
+- A bus moves along its road between positions, but never past its next stop.
+- A stop picked from a list is ringed in its route colour and named, with that route on top, the other one faded and other stops hidden. Closing it brings the old view back.
+- Places are centred in the part of the map you can see, not behind the panel.
+- The map is drawn by the app (`map/basemap.ts`): pale land, blue water, quiet roads, names in the app's font. Main streets are named first, from town level. Names move out of the way of the picked route and of bus labels. Its two ends are named at its sides when it is tall, over and under it when it is wide. While the app moves the map, village names go, and come back once it rests. No name is cut by a panel, a button or the side of the screen.
+- The map credit sits on the panel's edge and is always visible.
 
-## 2. Glass Materials (#248–#250, #275)
+## Type and space
 
-Glass is used **only on floating chrome** over the map or viewport (map top bar, bottom sheet, navigation dock, FAB capsule, Live Island, toasts). Reading content (timetables, settings, about, cards) stays flat on `--obsidian` / `--charcoal`.
+- Google Sans Flex with softly rounded ends (`ROND` 40), bundled so it works offline. Digits are fixed width.
+- Times are the largest text. Text is at least 14 px, except map labels and the map credit.
+- Capsules or circles for anything you press, 14 px corners for text fields, 18 px for route cards, 22 px for groups, 26 px for panels.
+- Touch targets are at least 48 px. Map labels look 28 px high but take taps over 44 px.
 
-Only **two** glass materials exist:
+## Icons
 
-| Material | Class | Background | Backdrop Filter | Border / Shadow |
-|---|---|---|---|---|
-| **Obsidian glass** | `.glass` | `rgba(16, 16, 22, 0.62)` | `blur(12px) saturate(140%)` | `1px solid rgba(255, 255, 255, 0.08)`, inset `0 1px 0 rgba(255, 255, 255, 0.07)`, drop `0 18px 44px -22px rgba(0, 0, 0, 0.9)` |
-| **Smoked frost pill** | `.glass-frost` | `rgba(255, 255, 255, 0.07)` | `blur(10px) saturate(130%)` | `border-radius: 999px`, inset `0 1px 0 rgba(255, 255, 255, 0.12)` |
+`app/src/icons.tsx` holds our own set, drawn on a 24 grid with round ends. Apple's SF Symbols may only be used on Apple platforms.
 
-- **No-blur fallback (#250):** `@supports not (backdrop-filter: blur(1px))` swaps `.glass` and `.glass-frost` to a solid `color-mix(in srgb, var(--charcoal) 96%, transparent)`.
-- **Day-map variant (#275):** `.day-map` swaps floating chrome over light basemap tiles to light frost (`rgba(255, 255, 255, 0.72)` with dark text) so labels remain legible.
-- **Atmospheric depth (#255):** static radial gradients on `body` (6% orchid top-left, 4% cyan bottom-right over `--obsidian`).
+- **Things are solid** (bus, train, shuttle, places, weather, alerts). **Actions are lines** (search, close, swap, refresh).
+- Tab icons are lines and fill in when chosen.
+- One meaning per icon: the bent arrow is directions, the solid arrowhead is your location.
 
-## 3. Blur & Animation Budget (#253)
+## Controls
 
-Shared budget with [`docs/perf.md`](perf.md):
+| Control | Use |
+|---|---|
+| Tab bar | Map, Timetables, Settings. The map panel stands on it |
+| Segmented control | Trains, Buses, Shuttles; Auto, Light, Dark |
+| Choice buttons | Picking one value (Today, Tomorrow); the chosen one is pale blue |
+| Switch | On or off. The whole row is the target |
+| Route card | A way to get there. Tap to pick it, tap again for its stops |
+| Pill with a chevron | Opens a tray under it, one at a time. Outlined in blue when it is not on its usual choice |
+| Row with a chevron | Opens details in place (down) or a page (right) |
 
-- **≤ 3 simultaneously blurred layers** on screen at any time (top bar, bottom sheet, dock). Modals use a solid scrim rather than adding a 4th blur layer.
-- **Max blur radius ≤ 12 px** (12 px on `.glass`, 10 px on `.glass-frost`).
-- **Compositor-only animation:** only `transform` and `opacity` animate; progress bars use `scaleX()`, pulses use pseudo-element `transform`/`opacity` (never animated `box-shadow` or `width`).
-- **`will-change` discipline:** applied only while a layer is actively animating (e.g. during FLIP reorder or active drag) and cleared at rest.
+Copy is sentence case and says what happens.
 
-## 4. Pan-Time Solid-Tint Swap (#251) & Measured Low-Power Mode (#252)
+## Motion
 
-### Pan-time swap
-
-To prevent GPU backdrop re-rasterisation while panning/zooming Leaflet:
-
-- `MapView` adds `html.map-moving` on `movestart`/`zoomstart` and removes it **150 ms** after `moveend`.
-- While `html.map-moving` is set, `.glass` and `.glass-frost` switch to `backdrop-filter: none; background: rgba(16, 16, 22, 0.88)`.
-- `LiveIsland` collapses to a 14 px right-edge pill while `map-moving` is active and restores 600 ms after `moveend` (instantly under reduced motion).
-
-### Measured low-power mode (`perfMode.ts`)
-
-No device-memory guesses. `html.lowfx` is enabled when any of four signals holds:
-
-1. User Settings toggle ("Low-power effects").
-2. OS `prefers-reduced-transparency: reduce`.
-3. `navigator.connection.saveData === true` (#304, which also caps radar polling to 60 s and defers data-bundle downloads until Wi-Fi).
-4. **Runtime frame-time probe:** samples 3 s of `requestAnimationFrame` deltas while glass is visible and the map is **not** panning (first marker-glide window after radar load, plus first sheet drag). If `p90 > 24 ms`, `perf-tier = "lowfx"` is persisted for the current app version and re-probed after an app update. If no full sample completes within 60 s, glass stays on and nothing is persisted so the next launch probes again.
-
-Under `html.lowfx`: `backdrop-filter` is disabled, halos are static, shadows are flattened, shimmers stop, `@2x` tiles are off, and `useReducedMotion()` returns `true`.
-
-## 5. Motion & Reduced Motion (#231–#234, #335)
-
-- **One integrator, one loop:** all interactive motion (sheet, Live Island, Odometer, Ring, marker glide, Toast, SegmentedControl pill) runs through `app/src/motion/spring.ts` (semi-implicit Euler, 1/120 s substeps; presets `snappy` 420/38, `gentle` 170/26, `bouncy` 300/20) on the single `app/src/motion/frameLoop.ts` (stops completely when idle or hidden).
-- **Fire-and-forget CSS:** uses `--dur-1` (120 ms), `--dur-2` (200 ms), `--dur-3` (320 ms), `--ease-out`, and `--ease-spring` (24-point `linear()` sampled from k=300 / c=30).
-- **Reduced motion:** `useReducedMotion()` (`prefers-reduced-motion: reduce` OR Settings override OR `html.lowfx`) makes springs resolve in 1 frame at target, odometers swap instantly, halos static, skeletons static, and Live Island morphs instant.
+- **Nothing loops at rest.** The only continuous motion is a live bus travelling along its road.
+- Motion answers a touch: the panel follows the finger and settles, the map moves to the route you picked, a card opens by growing, a button shrinks by 4%.
+- What opens also closes: search, the bus picker and the planner leave in 120–150 ms (`motion/Leave.tsx`), their words first, and rows in an opening card fade in once most of their room is there.
+- Between two scales the map turns on the one point both views share, so nothing swings across the screen (`map/glide.ts`). The town's lines fade out as you zoom away from them. While it zooms, a few large tiles underneath stand in for map that is not loaded yet (`FAR_ZOOM` in `map/basemap.ts`).
+- What you pick changes colour at once; only its background fades, over 140 ms.
+- `--dur-1` 80 ms, `--dur-2` 140 ms and `--dur-3` 220 ms cover controls and rows; the panel, an opening card and the map all move on one spring (stiffness 380, damping 38), so they arrive together.
+- The map draws every frame of its own moves (`map/glide.ts`): lines and names keep their size, and there are no bare edges.
+- Reduce motion turns all of it off. Limits are in [`perf.md`](perf.md).
